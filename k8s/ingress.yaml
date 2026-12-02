@@ -1,0 +1,29 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: chrono-escape
+  labels:
+    app.kubernetes.io/name: chrono-escape
+  annotations:
+    # Let's Encrypt via Route53 DNS-01 (ClusterIssuer from plrl-eksdemo-mgmt/services/issuers)
+    cert-manager.io/cluster-issuer: dns01
+    external-dns.alpha.kubernetes.io/target: k8s-traefik-traefik-517c946bde-c2cae3b779658235.elb.us-east-2.amazonaws.com
+spec:
+  # The ekslab clusters run Traefik with its ingress-nginx compatibility provider,
+  # which serves the `nginx` IngressClass.
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - chrono-escape.lab.pocs.plural.sh
+      secretName: chrono-escape-tls
+  rules:
+    - host: chrono-escape.lab.pocs.plural.sh
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: chrono-escape
+                port:
+                  name: http

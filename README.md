@@ -37,3 +37,23 @@ The game keeps getting faster, and the last era goes on until you crash.
 All music and sound effects are generated live in the browser with the Web Audio API, so there are no audio files.
 A calm theme plays between runs. A chase theme plays during a run: it speeds up as the game does, and it moves
 up a key with new instruments in each era.
+
+## Deploy to Kubernetes
+
+The game is served at `https://chrono-escape.lab.pocs.plural.sh` from the `ekslab-prod` cluster, following the same
+pattern as `pluralsh-demos/mjg-game` (DOOM):
+
+| Path | Purpose |
+|---|---|
+| `Dockerfile` | Unprivileged nginx (port 8080, `/healthz`) serving `chrono-escape.html` as `index.html` |
+| `docker/nginx.conf` | nginx site config |
+| `.github/workflows/docker.yaml` | Builds the image and pushes it to `ghcr.io/pluralsh-demos/expert-train` (`latest` and `sha-<commit>`) |
+| `k8s/` | Kustomize manifests: Namespace `expert-train`, Deployment, Service, Ingress |
+
+Plural CD deploys `k8s/` from `main` via `bootstrap/apps/expert-train.yaml` in `pluralsh-demos/plrl-eksdemo-mgmt`.
+The Ingress uses the `nginx` class, which Traefik serves on the ekslab clusters. TLS comes from cert-manager's
+`dns01` ClusterIssuer (Let's Encrypt via Route53), and external-dns publishes the hostname. The Deployment pulls
+`latest` with `imagePullPolicy: Always`, so after a push to `main`, restart the Deployment to pick up the new image,
+or pin `newTag` in `k8s/kustomization.yaml` to a `sha-<commit>` tag.
+
+To apply by hand instead: `kubectl apply -k k8s/`.
