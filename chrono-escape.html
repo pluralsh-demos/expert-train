@@ -54,15 +54,193 @@
   }
   reset();
 
+  // ---------- Sound (all synthesized live with Web Audio; no audio files) ----------
+  const Sound = (() => {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    let ac = null, out, music, sfx, noiseBuf, thrustGain, thrustOn = false;
+    let muted = localStorage.getItem('chronoEscapeMuted') === '1';
+    let mode = 'off', tempo = 92, step = 0, nextTime = 0, calmTimer = null;
+    const VOLUME = 0.7;
+    const mtof = m => 440 * Math.pow(2, (m - 69) / 12);
+
+    // A-minor chase progression: Am - F - G - E
+    const ROOTS = [45, 41, 43, 40];
+    const CHORDS = [[57, 60, 64], [53, 57, 60], [55, 59, 62], [52, 56, 59]];
+    const _ = null;
+    const MELODY = [
+      69, _, _, 72, _, _, 76, _, 74, _, 72, _, 69, _, _, _,
+      69, _, _, 72, _, _, 77, _, 76, _, 74, _, 72, _, _, _,
+      71, _, _, 74, _, _, 79, _, 77, _, 76, _, 74, _, 71, _,
+      68, _, _, 71, _, _, 76, _, _, _, 74, _, 71, _, 68, _,
+    ];
+
+    // Browsers only allow audio after a user gesture, so this runs on the first key/click/touch.
+    function init() {
+      if (!AC) return;
+      if (ac) { if (ac.state === 'suspended' && !document.hidden) ac.resume(); return; }
+      ac = new AC();
+      out = ac.createGain(); out.gain.value = muted ? 0 : VOLUME; out.connect(ac.destination);
+      const comp = ac.createDynamicsCompressor(); comp.connect(out);
+      music = ac.createGain(); music.gain.value = 0.45; music.connect(comp);
+      sfx = ac.createGain(); sfx.gain.value = 0.8; sfx.connect(comp);
+      noiseBuf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
+      const data = noiseBuf.getChannelData(0);
+      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+      // Continuous thruster hiss, faded in while thrusting
+      const src = ac.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
+      const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 500; bp.Q.value = 1.5;
+      thrustGain = ac.createGain(); thrustGain.gain.value = 0;
+      src.connect(bp); bp.connect(thrustGain); thrustGain.connect(sfx); src.start();
+      setInterval(schedule, 25);
+      document.addEventListener('visibilitychange', () => { document.hidden ? ac.suspend() : ac.resume(); });
+      setMusic('calm');
+    }
+
+    function env(g, t, vol, attack, dur) {
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(vol, t + attack);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    }
+    function tone(t, freq, dur, { type = 'square', vol = 0.1, attack = 0.005, cutoff = 0, slideTo = 0, dest = music } = {}) {
+      const o = ac.createOscillator(), g = ac.createGain();
+      o.type = type; o.frequency.setValueAtTime(freq, t);
+      if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
+      let node = o;
+      if (cutoff) { const f = ac.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = cutoff; node.connect(f); node = f; }
+      node.connect(g); g.connect(dest);
+      env(g, t, vol, attack, dur);
+      o.start(t); o.stop(t + dur + 0.05);
+    }
+    function noise(t, dur, { vol = 0.1, type = 'highpass', freq = 6000, sweepTo = 0, dest = music } = {}) {
+      const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+      s.buffer = noiseBuf; f.type = type; f.frequency.setValueAtTime(freq, t);
+      if (sweepTo) f.frequency.exponentialRampToValueAtTime(sweepTo, t + dur);
+      s.connect(f); f.connect(g); g.connect(dest);
+      env(g, t, vol, 0.003, dur);
+      s.start(t, Math.random() * 0.5); s.stop(t + dur + 0.05);
+    }
+    const kick = (t, vol = 0.5, dest = music) => tone(t, 140, 0.25, { type: 'sine', vol, slideTo: 45, dest });
+    const tom = (t, f, vol = 0.25) => tone(t, f, 0.18, { type: 'sine', vol, slideTo: f * 0.6 });
+
+    function playStep(n, t, spb) {
+      const s = n % 16, bar = Math.floor(n / 16) % 4, loop = Math.floor(n / 64);
+      const root = ROOTS[bar], chord = CHORDS[bar];
+
+      if (mode === 'calm') {   // slow, misty jungle theme for title / game-over
+        if (s === 0) {
+          chord.forEach(m => tone(t, mtof(m), spb * 16, { type: 'triangle', vol: 0.05, attack: 0.5, cutoff: 1200 }));
+          tone(t, mtof(root), spb * 8, { type: 'sine', vol: 0.12, attack: 0.05 });
+        }
+        if (s === 8) tone(t, mtof(root), spb * 8, { type: 'sine', vol: 0.09, attack: 0.05 });
+        if (s % 4 === 2) tone(t, mtof(chord[(s >> 2) % 3] + 12), spb * 3, { type: 'sine', vol: 0.035 });
+        if (s === 0 || s === 10) kick(t, 0.22);
+        return;
+      }
+
+      // Chase theme: tribal drums, driving bass, arpeggio, then a lead melody from the 2nd loop on
+      if (s === 0 || s === 6 || s === 8 || s === 11) kick(t);
+      if (s === 4 || s === 12) tom(t, 220);
+      if (s === 14) tom(t, 300);
+      if (s === 15 && bar === 3) tom(t, 170, 0.3);
+      noise(t, 0.04, { vol: s % 4 === 2 ? 0.07 : 0.025 });
+      if ([0, 3, 6, 8, 10, 11, 14].includes(s))
+        tone(t, mtof(root + (s === 10 ? 12 : 0)), spb * 1.6, { type: 'sawtooth', vol: 0.12, cutoff: 500 });
+      tone(t, mtof(chord[s % 3] + 12), spb * 0.9, { type: 'square', vol: 0.022, cutoff: 2500 });
+      const note = MELODY[n % 64];
+      if (loop >= 1 && note != null) tone(t, mtof(note), spb * 2.5, { type: 'square', vol: 0.05, attack: 0.01, cutoff: 3000 });
+    }
+
+    function schedule() {
+      if (!ac || mode === 'off' || ac.state !== 'running') return;
+      const spb = 60 / tempo / 4;  // seconds per 16th note
+      if (nextTime < ac.currentTime - 0.1) nextTime = ac.currentTime + 0.02;  // don't burst-catch-up after a stall
+      while (nextTime < ac.currentTime + 0.12) { playStep(step, nextTime, spb); nextTime += spb; step++; }
+    }
+
+    function setMusic(m) {
+      clearTimeout(calmTimer);
+      if (!ac || m === mode) return;
+      mode = m; step = 0; nextTime = ac.currentTime + 0.06;
+      tempo = m === 'calm' ? 92 : 124;
+    }
+
+    return {
+      init,
+      get muted() { return muted; },
+      toggleMute() {
+        muted = !muted;
+        localStorage.setItem('chronoEscapeMuted', muted ? '1' : '0');
+        if (ac) out.gain.setTargetAtTime(muted ? 0 : VOLUME, ac.currentTime, 0.02);
+      },
+      setTempo(bpm) { if (mode === 'chase') tempo = bpm; },
+      thrust(on) {
+        if (!ac || on === thrustOn) return;
+        thrustOn = on;
+        thrustGain.gain.setTargetAtTime(on ? 0.18 : 0, ac.currentTime, 0.04);
+      },
+      launch() {
+        if (!ac) return;
+        const t = ac.currentTime;
+        [57, 64, 69, 76, 81].forEach((m, i) => tone(t + i * 0.06, mtof(m), 0.18, { type: 'square', vol: 0.08, dest: sfx }));
+        noise(t, 0.5, { vol: 0.15, type: 'bandpass', freq: 400, sweepTo: 4000, dest: sfx });
+        setMusic('chase');
+      },
+      crystal() {
+        if (!ac) return;
+        const t = ac.currentTime;
+        tone(t, mtof(88), 0.12, { type: 'triangle', vol: 0.18, dest: sfx });
+        tone(t + 0.07, mtof(95), 0.3, { type: 'triangle', vol: 0.15, dest: sfx });
+        tone(t + 0.07, mtof(100), 0.3, { type: 'sine', vol: 0.06, dest: sfx });
+      },
+      warning() {
+        if (!ac) return;
+        const t = ac.currentTime;
+        for (let i = 0; i < 2; i++) {
+          tone(t + i * 0.5, 880, 0.14, { type: 'square', vol: 0.06, dest: sfx });
+          tone(t + i * 0.5 + 0.18, 660, 0.14, { type: 'square', vol: 0.06, dest: sfx });
+        }
+      },
+      screech(vol = 1) {
+        if (!ac) return;
+        const t = ac.currentTime;
+        tone(t, 1600, 0.45, { type: 'sawtooth', vol: 0.07 * vol, slideTo: 500, cutoff: 3000, dest: sfx });
+        tone(t, 2100, 0.35, { type: 'square', vol: 0.03 * vol, slideTo: 900, cutoff: 3500, dest: sfx });
+        noise(t, 0.3, { vol: 0.05 * vol, type: 'bandpass', freq: 2500, sweepTo: 900, dest: sfx });
+      },
+      crash(newBest) {
+        if (!ac) return;
+        this.thrust(false);
+        setMusic('off');
+        const t = ac.currentTime;
+        noise(t, 0.9, { vol: 0.5, type: 'lowpass', freq: 3000, sweepTo: 80, dest: sfx });
+        kick(t, 0.8, sfx);
+        tone(t, 300, 0.8, { type: 'sawtooth', vol: 0.12, slideTo: 40, cutoff: 1200, dest: sfx });
+        const jingle = newBest ? [[69, 0], [72, 0.15], [76, 0.3], [81, 0.45]] : [[69, 0], [65, 0.25], [62, 0.5], [57, 0.75]];
+        jingle.forEach(([m, d]) => tone(t + 0.7 + d, mtof(m), newBest ? 0.3 : 0.45, { type: 'square', vol: 0.08, cutoff: 2500, dest: sfx }));
+        calmTimer = setTimeout(() => setMusic('calm'), 2600);
+      },
+    };
+  })();
+
   // ---------- Input ----------
+  const MUTE_BTN = { x: W - 34, y: H - 30, r: 18 };
+  function overMuteButton(e) {
+    const p = e && (e.touches ? e.touches[0] : e);
+    if (!p || p.clientX === undefined) return false;
+    const rect = canvas.getBoundingClientRect();
+    const x = (p.clientX - rect.left) * W / rect.width, y = (p.clientY - rect.top) * H / rect.height;
+    return (x - MUTE_BTN.x) ** 2 + (y - MUTE_BTN.y) ** 2 < (MUTE_BTN.r + 6) ** 2;
+  }
   function press(e) {
     if (e) e.preventDefault();
-    if (state === 'title') { reset(); state = 'playing'; }
-    else if (state === 'dead' && deadTimer > 0.6) { reset(); state = 'playing'; }
+    Sound.init();
+    if (overMuteButton(e)) { Sound.toggleMute(); return; }
+    if (state === 'title' || (state === 'dead' && deadTimer > 0.6)) { reset(); state = 'playing'; Sound.launch(); }
     holding = true;
   }
   function release(e) { if (e) e.preventDefault(); holding = false; }
   window.addEventListener('keydown', e => {
+    if (e.code === 'KeyM' && !e.repeat) { Sound.init(); Sound.toggleMute(); return; }
     if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') { if (!e.repeat) press(e); else e.preventDefault(); }
   });
   window.addEventListener('keyup', e => { if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') release(e); });
@@ -101,7 +279,8 @@
       d.type = 'hunter';
       warnings.push({ y: d.y, t: 1.1, dino: d });
       d.delay = 1.1;   // appears after the warning
-    }
+      Sound.warning();
+    } else if (d.type === 'hunter') Sound.screech(0.6);
     dinos.push(d);
   }
 
@@ -134,6 +313,8 @@
     player.y += player.vy * dt;
     player.tilt = player.vy / MAX_VY * 0.35;
     emitSparks(dt);
+    Sound.thrust(holding);
+    Sound.setTempo(124 + (speed - 260) / 280 * 36);   // music speeds up with the game
 
     // Bounds
     const gy = groundY(scroll + player.x);
@@ -161,7 +342,7 @@
 
     // Dinos
     for (const d of dinos) {
-      if (d.delay > 0) { d.delay -= dt; if (d.delay > 0) continue; }
+      if (d.delay > 0) { d.delay -= dt; if (d.delay > 0) continue; Sound.screech(); }
       d.flap += dt * (d.type === 'hunter' ? 14 : 9);
       d.x += d.vx * dt;
       if (d.type === 'swoop') {
@@ -187,7 +368,7 @@
       c.x -= speed * dt; c.t += dt;
       const dx = c.x - player.x, dy = c.y - player.y;
       if (!c.got && dx * dx + dy * dy < (player.r + 14) ** 2) {
-        c.got = true; bonus += 50;
+        c.got = true; bonus += 50; Sound.crystal();
         for (let i = 0; i < 16; i++) particles.push({ x: c.x, y: c.y, vx: (Math.random() - 0.5) * 300, vy: (Math.random() - 0.5) * 300, life: 0.6, max: 0.6, color: '#7ff' });
         particles.push({ x: c.x, y: c.y, vx: 0, vy: -60, life: 1, max: 1, text: '+50' });
       }
@@ -218,6 +399,7 @@
   function crash() {
     state = 'dead'; holding = false; shake = 14; deadTimer = 0;
     const score = Math.floor(distance) + bonus;
+    Sound.crash(score > best);
     if (score > best) { best = score; localStorage.setItem('chronoEscapeBest', best); }
     for (let i = 0; i < 50; i++) {
       const a = Math.random() * Math.PI * 2, v = 80 + Math.random() * 320;
@@ -494,6 +676,24 @@
     if (deadTimer > 0.6 && Math.floor(time * 2) % 2 === 0) text('Press SPACE or click to try again', W / 2, 380, 24);
   }
 
+  function drawMuteButton() {
+    const { x, y, r } = MUTE_BTN;
+    ctx.fillStyle = 'rgba(20,8,4,0.55)';
+    ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+    ctx.fillStyle = '#ffe9c0'; ctx.strokeStyle = '#ffe9c0'; ctx.lineWidth = 2;
+    // speaker body
+    ctx.beginPath(); ctx.moveTo(x - 9, y - 4); ctx.lineTo(x - 4, y - 4); ctx.lineTo(x + 2, y - 9);
+    ctx.lineTo(x + 2, y + 9); ctx.lineTo(x - 4, y + 4); ctx.lineTo(x - 9, y + 4); ctx.closePath(); ctx.fill();
+    if (Sound.muted) {
+      ctx.strokeStyle = '#ff6a4a';
+      ctx.beginPath(); ctx.moveTo(x + 5, y - 5); ctx.lineTo(x + 12, y + 5); ctx.moveTo(x + 12, y - 5); ctx.lineTo(x + 5, y + 5); ctx.stroke();
+    } else {
+      ctx.beginPath(); ctx.arc(x + 3, y, 5, -0.9, 0.9); ctx.stroke();
+      ctx.beginPath(); ctx.arc(x + 3, y, 10, -0.9, 0.9); ctx.stroke();
+    }
+    if (state !== 'playing') text('M = mute', x - r - 8, y + 6, 14, '#ffe9c0', 'right');
+  }
+
   function render() {
     ctx.save();
     if (shake > 0) ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
@@ -509,6 +709,7 @@
     if (state === 'playing') drawHUD();
     else if (state === 'title') drawTitle();
     else drawDead();
+    drawMuteButton();
   }
 
   function loop(t) {

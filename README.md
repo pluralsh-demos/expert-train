@@ -14,3 +14,9 @@ Download `chrono-escape.html` and open it in any modern browser. No install or b
 - Grab the glowing ◆ time crystals for +50 points.
 - A red ❗ on the left edge means a hunter is charging in from behind.
 - After a crash, press Space or click to try again. Your best score is saved in the browser.
+- Press **M**, or click the speaker in the bottom-right corner, to mute or unmute the sound.
+
+## Sound
+
+All music and sound effects are generated live in the browser with the Web Audio API, so there are no audio files.
+A calm jungle theme plays between runs. A tribal chase theme plays during a run and speeds up as the game does.
