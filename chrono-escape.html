@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Chrono Escape: Jurassic Pursuit</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #120a06; overflow: hidden; }
+  body { display: flex; align-items: center; justify-content: center; font-family: "Trebuchet MS", sans-serif; }
+  canvas { display: block; max-width: 100vw; max-height: 100vh; aspect-ratio: 16 / 9; width: 100vw; height: auto;
+           touch-action: none; user-select: none; -webkit-user-select: none; cursor: pointer;
+           box-shadow: 0 0 40px rgba(255, 140, 40, 0.25); }
+</style>
+</head>
+<body>
+<canvas id="game" width="960" height="540"></canvas>
+<script>
+(() => {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+
+  // ---------- Tuning ----------
+  const GRAVITY = 1500;      // px/s^2
+  const THRUST = -3000;      // px/s^2 while held
+  const MAX_VY = 520;
+  const GROUND_BASE = H - 60;
+  const SKY_LIMIT = 18;
+
+  // ---------- State ----------
+  let state = 'title';       // title | playing | dead
+  let holding = false;
+  let player, dinos, sparks, crystals, particles, warnings;
+  let scroll, speed, distance, bonus, spawnTimer, crystalTimer, chaseTimer, time, shake, deadTimer;
+  let best = Number(localStorage.getItem('chronoEscapeBest') || 0);
+  let lastT = performance.now();
+
+  // Scenery generated once
+  const stars = Array.from({ length: 60 }, () => ({ x: Math.random() * W, y: Math.random() * H * 0.5, r: Math.random() * 1.4 + 0.3 }));
+  const volcanoes = [{ x: 150, w: 360, h: 230 }, { x: 640, w: 300, h: 170 }, { x: 1050, w: 420, h: 260 }];
+  const ferns = Array.from({ length: 26 }, (_, i) => ({ x: i * 48 + Math.random() * 20, s: 0.7 + Math.random() * 0.6 }));
+  const trees = Array.from({ length: 9 }, (_, i) => ({ x: i * 140 + Math.random() * 60, h: 80 + Math.random() * 60 }));
+
+  function groundY(worldX) {
+    // gently rolling jungle floor
+    return GROUND_BASE + Math.sin(worldX * 0.004) * 14 + Math.sin(worldX * 0.011 + 1.3) * 8;
+  }
+
+  function reset() {
+    player = { x: 220, y: H / 2, vy: 0, r: 22, tilt: 0 };
+    dinos = []; sparks = []; crystals = []; particles = []; warnings = [];
+    scroll = 0; speed = 260; distance = 0; bonus = 0;
+    spawnTimer = 1.2; crystalTimer = 3; chaseTimer = 6; time = 0; shake = 0; deadTimer = 0;
+  }
+  reset();
+
+  // ---------- Input ----------
+  function press(e) {
+    if (e) e.preventDefault();
+    if (state === 'title') { reset(); state = 'playing'; }
+    else if (state === 'dead' && deadTimer > 0.6) { reset(); state = 'playing'; }
+    holding = true;
+  }
+  function release(e) { if (e) e.preventDefault(); holding = false; }
+  window.addEventListener('keydown', e => {
+    if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') { if (!e.repeat) press(e); else e.preventDefault(); }
+  });
+  window.addEventListener('keyup', e => { if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') release(e); });
+  canvas.addEventListener('mousedown', press);
+  window.addEventListener('mouseup', release);
+  canvas.addEventListener('touchstart', press, { passive: false });
+  window.addEventListener('touchend', release, { passive: false });
+  window.addEventListener('blur', () => holding = false);
+
+  // ---------- Spawning ----------
+  const DINO_COLORS = [
+    { body: '#6b8e3a', wing: '#4f6b2a', crest: '#c0452b' },
+    { body: '#8a5a3c', wing: '#6a4028', crest: '#e0a030' },
+    { body: '#5a6f7a', wing: '#3f505a', crest: '#d04060' },
+    { body: '#7a4a6a', wing: '#5a3050', crest: '#f0c040' },
+  ];
+
+  function spawnDino(fromBehind = false) {
+    const difficulty = Math.min(distance / 4000, 1);
+    const size = 0.8 + Math.random() * 0.6;
+    const types = ['straight', 'swoop', 'swoop', 'hunter'];
+    const type = types[Math.floor(Math.random() * (difficulty > 0.25 ? 4 : 3))];
+    const y = 60 + Math.random() * (GROUND_BASE - 140);
+    const d = {
+      x: fromBehind ? -80 : W + 80,
+      y, baseY: y,
+      vx: fromBehind ? speed * 0.55 + 60 : -(60 + Math.random() * 120 + difficulty * 120),
+      size, type, fromBehind,
+      phase: Math.random() * Math.PI * 2,
+      amp: 30 + Math.random() * 60,
+      flap: Math.random() * Math.PI * 2,
+      color: DINO_COLORS[Math.floor(Math.random() * DINO_COLORS.length)],
+    };
+    if (fromBehind) {
+      d.y = d.baseY = player.y + (Math.random() - 0.5) * 120;
+      d.type = 'hunter';
+      warnings.push({ y: d.y, t: 1.1, dino: d });
+      d.delay = 1.1;   // appears after the warning
+    }
+    dinos.push(d);
+  }
+
+  function spawnCrystal() {
+    crystals.push({ x: W + 30, y: 70 + Math.random() * (GROUND_BASE - 160), t: Math.random() * 6 });
+  }
+
+  // ---------- Update ----------
+  function update(dt) {
+    time += dt;
+    if (shake > 0) shake = Math.max(0, shake - dt * 30);
+
+    if (state !== 'playing') {
+      if (state === 'dead') deadTimer += dt;
+      if (state === 'title') { player.y = H / 2 + Math.sin(time * 2) * 20; emitSparks(dt); }
+      updateParticles(dt);
+      if (state === 'dead') { scroll += speed * dt * 0.15; }
+      else scroll += 120 * dt;
+      return;
+    }
+
+    // Speed ramps up
+    speed = 260 + Math.min(distance / 18, 280);
+    scroll += speed * dt;
+    distance += speed * dt / 10;
+
+    // Player physics
+    player.vy += (holding ? THRUST : GRAVITY) * dt * (holding ? 0.55 : 1);
+    player.vy = Math.max(-MAX_VY, Math.min(MAX_VY, player.vy));
+    player.y += player.vy * dt;
+    player.tilt = player.vy / MAX_VY * 0.35;
+    emitSparks(dt);
+
+    // Bounds
+    const gy = groundY(scroll + player.x);
+    if (player.y + player.r * 0.8 > gy || player.y - player.r < SKY_LIMIT) return crash();
+
+    // Spawning
+    const difficulty = Math.min(distance / 4000, 1);
+    spawnTimer -= dt;
+    if (spawnTimer <= 0) {
+      spawnDino();
+      if (difficulty > 0.5 && Math.random() < 0.3) spawnDino();
+      spawnTimer = 1.5 - difficulty * 0.85 + Math.random() * 0.5;
+    }
+    chaseTimer -= dt;
+    if (chaseTimer <= 0 && distance > 150) {
+      spawnDino(true);
+      chaseTimer = 7 - difficulty * 3.5 + Math.random() * 3;
+    }
+    crystalTimer -= dt;
+    if (crystalTimer <= 0) { spawnCrystal(); crystalTimer = 2.5 + Math.random() * 3; }
+
+    // Warnings
+    warnings.forEach(w => w.t -= dt);
+    warnings = warnings.filter(w => w.t > 0);
+
+    // Dinos
+    for (const d of dinos) {
+      if (d.delay > 0) { d.delay -= dt; if (d.delay > 0) continue; }
+      d.flap += dt * (d.type === 'hunter' ? 14 : 9);
+      d.x += d.vx * dt;
+      if (d.type === 'swoop') {
+        d.y = d.baseY + Math.sin(time * 2.2 + d.phase) * d.amp;
+      } else if (d.type === 'hunter') {
+        const pull = d.fromBehind ? 1.6 : 0.9;
+        if (d.fromBehind ? d.x < player.x : d.x > player.x) d.y += (player.y - d.y) * Math.min(1, pull * dt);
+      }
+      d.y = Math.max(30, Math.min(GROUND_BASE - 30, d.y));
+      // collision: a few circles along the body
+      const s = d.size;
+      const hits = [[0, 0, 15], [-26 * s * Math.sign(-d.vx || 1), -4, 9], [22 * s * Math.sign(-d.vx || 1), 2, 10]];
+      for (const [ox, oy, rr] of hits) {
+        const dx = d.x + ox - player.x, dy = d.y + oy * s - player.y;
+        const rad = rr * s + player.r * 0.82;
+        if (dx * dx + dy * dy < rad * rad) return crash();
+      }
+    }
+    dinos = dinos.filter(d => d.x > -200 && d.x < W + 250);
+
+    // Crystals
+    for (const c of crystals) {
+      c.x -= speed * dt; c.t += dt;
+      const dx = c.x - player.x, dy = c.y - player.y;
+      if (!c.got && dx * dx + dy * dy < (player.r + 14) ** 2) {
+        c.got = true; bonus += 50;
+        for (let i = 0; i < 16; i++) particles.push({ x: c.x, y: c.y, vx: (Math.random() - 0.5) * 300, vy: (Math.random() - 0.5) * 300, life: 0.6, max: 0.6, color: '#7ff' });
+        particles.push({ x: c.x, y: c.y, vx: 0, vy: -60, life: 1, max: 1, text: '+50' });
+      }
+    }
+    crystals = crystals.filter(c => c.x > -40 && !c.got);
+
+    updateParticles(dt);
+  }
+
+  function emitSparks(dt) {
+    const rate = holding && state === 'playing' ? 90 : 30;
+    for (let i = 0; i < rate * dt; i++) {
+      sparks.push({
+        x: player.x - 30, y: player.y + 6 + (Math.random() - 0.5) * 10,
+        vx: -120 - Math.random() * 120, vy: (Math.random() - 0.5) * 60 + (holding ? 80 : 0),
+        life: 0.5, max: 0.5, hue: 180 + Math.random() * 100,
+      });
+    }
+  }
+
+  function updateParticles(dt) {
+    for (const p of sparks) { p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt; }
+    sparks = sparks.filter(p => p.life > 0);
+    for (const p of particles) { p.x += p.vx * dt; p.y += p.vy * dt; if (!p.text) p.vy += 300 * dt; p.life -= dt; }
+    particles = particles.filter(p => p.life > 0);
+  }
+
+  function crash() {
+    state = 'dead'; holding = false; shake = 14; deadTimer = 0;
+    const score = Math.floor(distance) + bonus;
+    if (score > best) { best = score; localStorage.setItem('chronoEscapeBest', best); }
+    for (let i = 0; i < 50; i++) {
+      const a = Math.random() * Math.PI * 2, v = 80 + Math.random() * 320;
+      particles.push({ x: player.x, y: player.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 100, life: 1.2, max: 1.2,
+                       color: ['#ffcf4a', '#ff7a2a', '#b07a3a', '#8ff'][i % 4] });
+    }
+  }
+
+  // ---------- Drawing ----------
+  function drawBackground() {
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#2a0f2e'); g.addColorStop(0.45, '#a83a2a'); g.addColorStop(0.75, '#f08a3a'); g.addColorStop(1, '#f7c46a');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+
+    ctx.fillStyle = 'rgba(255,240,220,0.7)';
+    for (const s of stars) { ctx.globalAlpha = 0.3 + 0.3 * Math.sin(time * 2 + s.x); ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, 7); ctx.fill(); }
+    ctx.globalAlpha = 1;
+
+    // Big prehistoric sun
+    const sg = ctx.createRadialGradient(760, 300, 10, 760, 300, 140);
+    sg.addColorStop(0, 'rgba(255,230,150,1)'); sg.addColorStop(0.35, 'rgba(255,170,80,0.7)'); sg.addColorStop(1, 'rgba(255,120,60,0)');
+    ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(760, 300, 140, 0, 7); ctx.fill();
+
+    // Volcanoes (far parallax)
+    const vOff = (scroll * 0.12) % 1400;
+    for (const v of volcanoes) {
+      for (const rep of [0, 1400]) {
+        const x = v.x - vOff + rep, base = GROUND_BASE + 10;
+        ctx.fillStyle = '#4a1f24';
+        ctx.beginPath(); ctx.moveTo(x - v.w / 2, base); ctx.lineTo(x - 22, base - v.h); ctx.lineTo(x + 22, base - v.h); ctx.lineTo(x + v.w / 2, base); ctx.fill();
+        // lava glow at crater
+        ctx.fillStyle = '#ff6a20'; ctx.beginPath(); ctx.ellipse(x, base - v.h, 22, 5, 0, 0, 7); ctx.fill();
+        ctx.strokeStyle = 'rgba(255,100,30,0.8)'; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(x - 8, base - v.h); ctx.quadraticCurveTo(x - 25, base - v.h * 0.6, x - 40, base - v.h * 0.25); ctx.stroke();
+        // smoke
+        for (let i = 0; i < 4; i++) {
+          const t = (time * 0.4 + i * 0.25) % 1;
+          ctx.fillStyle = `rgba(60,40,45,${0.35 * (1 - t)})`;
+          ctx.beginPath(); ctx.arc(x + Math.sin(t * 4 + i) * 12 + t * 40, base - v.h - t * 110, 14 + t * 30, 0, 7); ctx.fill();
+        }
+      }
+    }
+
+    // Mid trees (palms / cycads)
+    const tOff = (scroll * 0.35) % 1260;
+    for (const t of trees) {
+      for (const rep of [0, 1260]) {
+        const x = t.x - tOff + rep, base = GROUND_BASE + 6;
+        if (x < -80 || x > W + 80) continue;
+        ctx.strokeStyle = '#3a2418'; ctx.lineWidth = 7;
+        ctx.beginPath(); ctx.moveTo(x, base); ctx.quadraticCurveTo(x + 10, base - t.h / 2, x + 4, base - t.h); ctx.stroke();
+        ctx.fillStyle = '#2f3a1c';
+        for (let k = 0; k < 6; k++) {
+          const a = -Math.PI / 2 + (k - 2.5) * 0.55;
+          ctx.save(); ctx.translate(x + 4, base - t.h); ctx.rotate(a + Math.PI / 2);
+          ctx.beginPath(); ctx.ellipse(0, -26, 7, 28, 0, 0, 7); ctx.fill(); ctx.restore();
+        }
+      }
+    }
+  }
+
+  function drawGround() {
+    // Jungle floor
+    ctx.fillStyle = '#2b3a17';
+    ctx.beginPath(); ctx.moveTo(0, H);
+    for (let x = 0; x <= W; x += 8) ctx.lineTo(x, groundY(scroll + x));
+    ctx.lineTo(W, H); ctx.fill();
+    ctx.strokeStyle = '#5c7a2a'; ctx.lineWidth = 3;
+    ctx.beginPath();
+    for (let x = 0; x <= W; x += 8) x === 0 ? ctx.moveTo(x, groundY(scroll + x)) : ctx.lineTo(x, groundY(scroll + x));
+    ctx.stroke();
+    // Ferns
+    const fOff = scroll % 1248;
+    for (const f of ferns) {
+      for (const rep of [0, 1248]) {
+        const x = f.x - fOff + rep; if (x < -40 || x > W + 40) continue;
+        const y = groundY(scroll + x) + 2;
+        ctx.fillStyle = '#3f5a1e';
+        for (let k = -2; k <= 2; k++) {
+          ctx.save(); ctx.translate(x, y); ctx.rotate(k * 0.4 + Math.sin(time * 2 + x) * 0.05); ctx.scale(f.s, f.s);
+          ctx.beginPath(); ctx.ellipse(0, -16, 4, 18, 0, 0, 7); ctx.fill(); ctx.restore();
+        }
+      }
+    }
+  }
+
+  function drawTimeMachine() {
+    const { x, y } = player;
+    ctx.save(); ctx.translate(x, y); ctx.rotate(state === 'dead' ? 0 : player.tilt);
+
+    // Temporal aura
+    const aura = ctx.createRadialGradient(0, 0, 10, 0, 0, 50);
+    aura.addColorStop(0, 'rgba(120,255,255,0.25)'); aura.addColorStop(1, 'rgba(120,255,255,0)');
+    ctx.fillStyle = aura; ctx.beginPath(); ctx.arc(0, 0, 50, 0, 7); ctx.fill();
+
+    // Rear thruster coils
+    ctx.fillStyle = '#5a3a1a';
+    ctx.fillRect(-38, -4, 14, 18);
+    for (let i = 0; i < 3; i++) { ctx.fillStyle = i % 2 ? '#d9a441' : '#8a5a20'; ctx.fillRect(-38 + i * 4, -6, 3, 22); }
+
+    // Brass hull
+    const hull = ctx.createLinearGradient(0, -24, 0, 24);
+    hull.addColorStop(0, '#f6d27a'); hull.addColorStop(0.5, '#c08a2e'); hull.addColorStop(1, '#6a4512');
+    ctx.fillStyle = hull;
+    ctx.beginPath(); ctx.ellipse(0, 4, 30, 17, 0, 0, 7); ctx.fill();
+    ctx.strokeStyle = '#4a2e0a'; ctx.lineWidth = 2; ctx.stroke();
+
+    // Rivets
+    ctx.fillStyle = '#ffe9a8';
+    for (let i = -3; i <= 3; i++) { ctx.beginPath(); ctx.arc(i * 8, 15, 1.5, 0, 7); ctx.fill(); }
+
+    // Glass dome with pilot
+    ctx.fillStyle = 'rgba(160,240,255,0.45)';
+    ctx.beginPath(); ctx.ellipse(4, -8, 15, 13, 0, Math.PI, 0); ctx.fill();
+    ctx.strokeStyle = '#4a2e0a'; ctx.stroke();
+    ctx.fillStyle = '#2a1a10'; ctx.beginPath(); ctx.arc(6, -10, 5, 0, 7); ctx.fill();          // head
+    ctx.fillStyle = '#9ff'; ctx.fillRect(4, -12, 7, 2.5);                                         // goggles
+    ctx.fillStyle = 'rgba(255,255,255,0.6)'; ctx.beginPath(); ctx.ellipse(-2, -14, 3, 5, -0.6, 0, 7); ctx.fill();
+
+    // Clock face on the side
+    ctx.fillStyle = '#fff6dc'; ctx.beginPath(); ctx.arc(-10, 5, 8, 0, 7); ctx.fill();
+    ctx.strokeStyle = '#4a2e0a'; ctx.lineWidth = 1.5; ctx.stroke();
+    const spin = state === 'playing' ? time * 12 : time * 2;
+    ctx.strokeStyle = '#2a1a10'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(-10, 5); ctx.lineTo(-10 + Math.cos(-spin) * 6, 5 + Math.sin(-spin) * 6); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-10, 5); ctx.lineTo(-10 + Math.cos(-spin / 12) * 4, 5 + Math.sin(-spin / 12) * 4); ctx.stroke();
+
+    // Nose antenna with flux bulb
+    ctx.strokeStyle = '#4a2e0a'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(28, 0); ctx.lineTo(38, -6); ctx.stroke();
+    ctx.fillStyle = `hsl(${(time * 200) % 360}, 100%, 70%)`;
+    ctx.beginPath(); ctx.arc(39, -7, 3.5, 0, 7); ctx.fill();
+
+    // Rotating gyroscope ring
+    ctx.strokeStyle = 'rgba(120,255,255,0.8)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.ellipse(0, 4, 36, 6 + Math.abs(Math.sin(time * 6)) * 16, 0, 0, 7); ctx.stroke();
+
+    ctx.restore();
+  }
+
+  function drawDino(d) {
+    if (d.delay > 0) return;
+    const s = d.size, dir = d.vx > 0 ? 1 : -1; // facing direction
+    const wing = Math.sin(d.flap);
+    ctx.save(); ctx.translate(d.x, d.y); ctx.scale(dir * s, s);
+
+    // Far wing
+    ctx.fillStyle = d.color.wing;
+    ctx.beginPath(); ctx.moveTo(-4, -2); ctx.quadraticCurveTo(-14, -20 - wing * 26, -30, -10 - wing * 34); ctx.lineTo(8, -2); ctx.fill();
+
+    // Tail
+    ctx.strokeStyle = d.color.body; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(-14, 0); ctx.lineTo(-32, 3); ctx.stroke();
+    ctx.fillStyle = d.color.crest; ctx.beginPath(); ctx.moveTo(-32, 3); ctx.lineTo(-38, -1); ctx.lineTo(-37, 7); ctx.fill();
+
+    // Body
+    ctx.fillStyle = d.color.body;
+    ctx.beginPath(); ctx.ellipse(0, 0, 17, 8, 0, 0, 7); ctx.fill();
+
+    // Neck + head with long beak and crest
+    ctx.beginPath(); ctx.moveTo(12, -4); ctx.quadraticCurveTo(20, -10, 24, -6); ctx.lineTo(18, 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(24, -6, 6, 5, 0, 0, 7); ctx.fill();
+    ctx.fillStyle = '#e8d8a0';
+    ctx.beginPath(); ctx.moveTo(27, -8); ctx.lineTo(48, -3); ctx.lineTo(27, -2); ctx.fill();               // upper beak
+    const jaw = d.type === 'hunter' ? 0.6 + Math.sin(time * 10) * 0.4 : 0.2;
+    ctx.beginPath(); ctx.moveTo(27, -2); ctx.lineTo(44, 1 + jaw * 6); ctx.lineTo(27, 1); ctx.fill();        // lower jaw
+    ctx.fillStyle = d.color.crest;
+    ctx.beginPath(); ctx.moveTo(20, -9); ctx.lineTo(8, -20); ctx.lineTo(26, -10); ctx.fill();
+    // Eye (angry)
+    ctx.fillStyle = d.type === 'hunter' ? '#ff3a1a' : '#ffd040';
+    ctx.beginPath(); ctx.arc(25, -7, 2, 0, 7); ctx.fill();
+    ctx.strokeStyle = '#1a0a05'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(22, -10.5); ctx.lineTo(28, -8.5); ctx.stroke();
+
+    // Near wing (membrane)
+    ctx.fillStyle = d.color.wing;
+    ctx.globalAlpha = 0.95;
+    ctx.beginPath(); ctx.moveTo(-6, 0);
+    ctx.quadraticCurveTo(-2, -24 - wing * 30, 2 + 10, -34 - wing * 40);
+    ctx.quadraticCurveTo(16, -12 - wing * 16, 12, 2); ctx.fill();
+    ctx.strokeStyle = d.color.body; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(10, -2); ctx.lineTo(12, -34 - wing * 40); ctx.stroke();
+    ctx.globalAlpha = 1;
+
+    // Feet
+    ctx.strokeStyle = '#3a2a1a'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(-6, 6); ctx.lineTo(-10, 12); ctx.moveTo(0, 7); ctx.lineTo(-3, 13); ctx.stroke();
+
+    ctx.restore();
+  }
+
+  function drawCrystal(c) {
+    ctx.save(); ctx.translate(c.x, c.y + Math.sin(c.t * 3) * 5); ctx.rotate(Math.sin(c.t * 2) * 0.2);
+    const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, 24);
+    glow.addColorStop(0, 'rgba(140,255,255,0.7)'); glow.addColorStop(1, 'rgba(140,255,255,0)');
+    ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(0, 0, 24, 0, 7); ctx.fill();
+    ctx.fillStyle = '#7ff'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(0, -14); ctx.lineTo(9, 0); ctx.lineTo(0, 14); ctx.lineTo(-9, 0); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, -14); ctx.lineTo(0, 14); ctx.moveTo(-9, 0); ctx.lineTo(9, 0); ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawParticles() {
+    ctx.globalCompositeOperation = 'lighter';
+    for (const p of sparks) {
+      ctx.fillStyle = `hsla(${p.hue},100%,65%,${p.life / p.max})`;
+      ctx.beginPath(); ctx.arc(p.x, p.y, 2.5 * (p.life / p.max) + 0.5, 0, 7); ctx.fill();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    for (const p of particles) {
+      ctx.globalAlpha = Math.max(0, p.life / p.max);
+      if (p.text) { ctx.fillStyle = '#bff'; ctx.font = 'bold 20px Trebuchet MS'; ctx.textAlign = 'center'; ctx.fillText(p.text, p.x, p.y); }
+      else { ctx.fillStyle = p.color; ctx.fillRect(p.x - 3, p.y - 3, 6, 6); }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawWarnings() {
+    for (const w of warnings) {
+      if (Math.floor(w.t * 8) % 2) continue;
+      const y = w.dino.y;
+      ctx.fillStyle = 'rgba(255,40,20,0.9)';
+      ctx.beginPath(); ctx.moveTo(10, y); ctx.lineTo(34, y - 16); ctx.lineTo(34, y + 16); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.font = 'bold 18px Trebuchet MS'; ctx.textAlign = 'left'; ctx.fillText('!', 22, y + 6);
+    }
+  }
+
+  function text(str, x, y, size, color = '#fff', align = 'center') {
+    ctx.font = `bold ${size}px Trebuchet MS`; ctx.textAlign = align;
+    ctx.lineWidth = Math.max(3, size / 6); ctx.strokeStyle = 'rgba(30,10,5,0.85)'; ctx.strokeText(str, x, y);
+    ctx.fillStyle = color; ctx.fillText(str, x, y);
+  }
+
+  // The farther you fly, the closer the leaky flux core drifts you toward home.
+  function mya() { return 150 - Math.min(distance / 60, 84); }
+  function yearLabel() { return `${mya().toFixed(1)} million BC`; }
+  function eraName() { return mya() > 145 ? 'JURASSIC' : 'CRETACEOUS'; }
+
+  function drawHUD() {
+    const score = Math.floor(distance) + bonus;
+    text(`Score: ${score}`, 20, 38, 26, '#fff', 'left');
+    text(`Best: ${best}`, 20, 66, 18, '#ffd88a', 'left');
+    text(`Year: ${yearLabel()}`, W - 20, 38, 20, '#9ff', 'right');
+  }
+
+  function drawPanel(lines, y0) {
+    ctx.fillStyle = 'rgba(20,8,4,0.6)';
+    ctx.fillRect(W / 2 - 330, y0 - 50, 660, lines.length * 34 + 60);
+    lines.forEach((l, i) => text(l[0], W / 2, y0 + i * 34, l[1] || 20, l[2] || '#fff'));
+  }
+
+  function drawTitle() {
+    text('CHRONO ESCAPE', W / 2, 110, 64, '#ffd36a');
+    text('JURASSIC PURSUIT', W / 2, 150, 26, '#9ff');
+    drawPanel([
+      ['Your time machine misfired and dropped you 150 million years in the past.', 18],
+      ['Now a furious flock of pterodactyls is hunting you across the sky!', 18],
+      ['Fly as far as you can while the flux core recharges.', 18],
+      ['', 10],
+      ['HOLD  SPACE / CLICK / TOUCH  to thrust upward. Let go to drop.', 18, '#ffd88a'],
+      ['Dodge the dinosaurs, don\'t hit the jungle floor, grab ◆ time crystals.', 18, '#ffd88a'],
+      ['Watch for red ! warnings: hunters swooping in from behind.', 18, '#ff8a6a'],
+    ], 240);
+    if (Math.floor(time * 2) % 2 === 0) text('Press SPACE or click to launch', W / 2, 500, 24, '#fff');
+  }
+
+  function drawDead() {
+    const score = Math.floor(distance) + bonus;
+    ctx.fillStyle = 'rgba(40,0,0,0.35)'; ctx.fillRect(0, 0, W, H);
+    text(`CAUGHT IN THE ${eraName()}!`, W / 2, 170, 48, '#ff7a4a');
+    text(`Score: ${score}`, W / 2, 235, 34);
+    text(`Distance ${Math.floor(distance)}  +  Crystals ${bonus}`, W / 2, 270, 18, '#ffd88a');
+    text(score >= best && score > 0 ? '★ NEW BEST! ★' : `Best: ${best}`, W / 2, 310, 24, '#9ff');
+    if (deadTimer > 0.6 && Math.floor(time * 2) % 2 === 0) text('Press SPACE or click to try again', W / 2, 380, 24);
+  }
+
+  function render() {
+    ctx.save();
+    if (shake > 0) ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+    drawBackground();
+    for (const c of crystals) drawCrystal(c);
+    drawGround();
+    for (const d of dinos) drawDino(d);
+    if (state !== 'dead') drawTimeMachine();
+    drawParticles();
+    drawWarnings();
+    ctx.restore();
+
+    if (state === 'playing') drawHUD();
+    else if (state === 'title') drawTitle();
+    else drawDead();
+  }
+
+  function loop(t) {
+    const dt = Math.min(0.033, (t - lastT) / 1000);
+    lastT = t;
+    update(dt);
+    render();
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
