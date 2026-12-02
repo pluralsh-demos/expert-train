@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-<title>Chrono Escape: Jurassic Pursuit</title>
+<title>Chrono Escape: A Race Through Time</title>
 <style>
   html, body { margin: 0; height: 100%; background: #120a06; overflow: hidden; }
   body { display: flex; align-items: center; justify-content: center; font-family: "Trebuchet MS", sans-serif; }
@@ -27,30 +27,125 @@
   const GROUND_BASE = H - 60;
   const SKY_LIMIT = 18;
 
+  // ---------- Helpers ----------
+  const TAU = Math.PI * 2;
+  const rand = (a, b) => a + Math.random() * (b - a);
+  const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const hexRgb = h => { const n = parseInt(h.slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; };
+  const mix = (a, b, t) => { const x = hexRgb(a), y = hexRgb(b); return `rgb(${x.map((v, i) => Math.round(lerp(v, y[i], t))).join(',')})`; };
+  function circle(x, y, r, fill) { ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); if (fill) ctx.fillStyle = fill; ctx.fill(); }
+  function ellipse(x, y, rx, ry, fill) { ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, TAU); if (fill) ctx.fillStyle = fill; ctx.fill(); }
+  function line(x1, y1, x2, y2) { ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); }
+  function poly(fill, ...p) { ctx.beginPath(); ctx.moveTo(p[0], p[1]); for (let i = 2; i < p.length; i += 2) ctx.lineTo(p[i], p[i + 1]); ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); }
+
+  // ---------- Eras: the leaky time machine drags you from the dinosaurs to the future ----------
+  // `at` is the distance where the era begins (~20 seconds each).
+  const ERAS = [
+    { name: 'The Jurassic', at: 0, from: -150e6, to: -66e6,
+      tagline: 'Pterodactyls rule the skies!', death: 'EATEN IN THE JURASSIC!',
+      sky: ['#2a0f2e', '#a83a2a', '#f08a3a', '#f7c46a'], stars: 0.6, sun: [760, 300, 140, '255,200,110'],
+      ground: '#2b3a17', edge: '#5c7a2a',
+      far: drawVolcanoes, mid: drawPalms, deco: drawFerns, weather: null,
+      hunter: 'ptero', spawn: spawnJurassic },
+    { name: 'The Age of Birds', at: 550, from: -66e6, to: -12000,
+      tagline: 'The dinosaurs are gone... but their descendants are hungry.', death: 'SNATCHED BY A GIANT EAGLE!',
+      sky: ['#1b2a4a', '#3f6290', '#9cc0dc', '#e6eef2'], stars: 0.25, sun: [700, 170, 110, '255,250,235'],
+      ground: '#dfe8f0', edge: '#ffffff',
+      far: drawSnowPeaks, mid: drawPines, deco: drawRocks, weather: drawSnow,
+      hunter: 'eagle', spawn: spawnBirds },
+    { name: 'Ancient Empires', at: 1150, from: -3000, to: 1450,
+      tagline: 'Civilization! And it has bows and arrows.', death: 'STRUCK DOWN BY AN ARROW!',
+      sky: ['#2f62a8', '#6aa2d8', '#e8d8a8', '#f2c27a'], stars: 0, sun: [820, 110, 90, '255,245,200'],
+      ground: '#c8a060', edge: '#e8c888',
+      far: drawPyramids, mid: drawCastles, deco: drawDryGrass, weather: null,
+      hunter: 'eagle', spawn: spawnAncient },
+    { name: 'The Age of Sail', at: 1850, from: 1500, to: 1800,
+      tagline: 'Galleons below. Cannons loaded.', death: 'SUNK BY A CANNONBALL!',
+      sky: ['#1e3050', '#4f6f9f', '#e0a070', '#f4d6a6'], stars: 0.15, sun: [640, 330, 120, '255,210,150'],
+      ground: '#1d4f74', edge: '#7fc0e0',
+      far: drawIslands, mid: null, deco: drawWaves, weather: null,
+      hunter: null, spawn: spawnSail },
+    { name: 'The World Wars', at: 2600, from: 1914, to: 1945,
+      tagline: 'Artillery fire and biplanes. Keep moving!', death: 'SHOT DOWN BY FLAK!',
+      sky: ['#24242c', '#4e4a4a', '#8a7458', '#b8986a'], stars: 0, sun: [300, 200, 90, '230,200,160'],
+      ground: '#3a2e22', edge: '#6a5638',
+      far: drawRuins, mid: drawBarbedWire, deco: drawCraters, weather: drawAsh,
+      hunter: 'biplane', spawn: spawnWar },
+    { name: 'The Jet Age', at: 3450, from: 1950, to: 2000,
+      tagline: 'Supersonic jets, helicopters and missiles!', death: 'OUTGUNNED IN THE JET AGE!',
+      sky: ['#163f7a', '#3577bd', '#8cc2ea', '#d4ecf6'], stars: 0, sun: [180, 120, 80, '255,255,235'],
+      ground: '#4c5e44', edge: '#86a46c',
+      far: drawSkyline, mid: drawClouds, deco: drawGreenGrass, weather: null,
+      hunter: 'jet', spawn: spawnJets },
+    { name: 'The Drone Swarm', at: 4400, from: 2010, to: 2100,
+      tagline: 'The future is watching. And it has propellers.', death: 'GROUNDED BY THE DRONE SWARM!',
+      sky: ['#07041a', '#1e0c46', '#5a2280', '#d8448e'], stars: 0.8, sun: [480, 250, 130, '255,90,200'],
+      ground: '#120c24', edge: '#ff3ad0',
+      far: drawNeonCity, mid: drawPylons, deco: drawGrid, weather: null,
+      hunter: 'minidrone', spawn: spawnDrones },
+  ];
+  const LAST_ERA_SPAN = 1200;   // the final era keeps counting years past 2100
+
+  function eraIndexAt(d) { for (let i = ERAS.length - 1; i >= 0; i--) if (d >= ERAS[i].at) return i; return 0; }
+  function eraProgress(d) {
+    const i = eraIndexAt(d), e = ERAS[i], next = ERAS[i + 1];
+    return (d - e.at) / (next ? next.at - e.at : LAST_ERA_SPAN);
+  }
+  function yearAt(d) {
+    const i = eraIndexAt(d), e = ERAS[i], f = eraProgress(d);
+    if (!ERAS[i + 1]) return lerp(e.from, e.to, f);   // unbounded in the last era
+    const k = clamp(f, 0, 1);
+    if (e.from < -20000) return -Math.exp(lerp(Math.log(-e.from), Math.log(-e.to), k));  // log scale for deep time
+    return lerp(e.from, e.to, k);
+  }
+  function fmtYear(y) {
+    if (y <= -1e6) return `${(-y / 1e6).toFixed(1)} million BC`;
+    if (y < -9999) return `${Math.round(-y).toLocaleString('en-US')} BC`;
+    if (y < 1) return `${Math.round(-y) || 1} BC`;
+    return `${Math.round(y)} AD`;
+  }
+
   // ---------- State ----------
   let state = 'title';       // title | playing | dead
   let holding = false;
-  let player, dinos, sparks, crystals, particles, warnings;
-  let scroll, speed, distance, bonus, spawnTimer, crystalTimer, chaseTimer, time, shake, deadTimer;
+  let player, enemies, sparks, crystals, particles, warnings;
+  let scroll, speed, distance, bonus, spawnTimer, crystalTimer, chaseTimer, time = 0, shake, deadTimer;
+  let eraIdx, prevEra, eraBlend, bannerT, warpT;
   let best = Number(localStorage.getItem('chronoEscapeBest') || 0);
   let lastT = performance.now();
 
   // Scenery generated once
   const stars = Array.from({ length: 60 }, () => ({ x: Math.random() * W, y: Math.random() * H * 0.5, r: Math.random() * 1.4 + 0.3 }));
   const volcanoes = [{ x: 150, w: 360, h: 230 }, { x: 640, w: 300, h: 170 }, { x: 1050, w: 420, h: 260 }];
+  const peaks = [{ x: 120, w: 440, h: 250 }, { x: 520, w: 380, h: 190 }, { x: 900, w: 480, h: 280 }, { x: 1260, w: 360, h: 210 }];
+  const pyramids = [{ x: 220, w: 360, h: 200 }, { x: 470, w: 220, h: 120 }, { x: 1020, w: 420, h: 240 }];
+  const castles = [{ x: 260 }, { x: 900 }];
+  const islands = [{ x: 260, w: 300, h: 60, light: true }, { x: 980, w: 420, h: 80 }];
+  const clouds = Array.from({ length: 6 }, (_, i) => ({ x: i * 250 + rand(0, 80), y: rand(70, 250), s: rand(0.7, 1.3) }));
   const ferns = Array.from({ length: 26 }, (_, i) => ({ x: i * 48 + Math.random() * 20, s: 0.7 + Math.random() * 0.6 }));
   const trees = Array.from({ length: 9 }, (_, i) => ({ x: i * 140 + Math.random() * 60, h: 80 + Math.random() * 60 }));
+  const flakes = Array.from({ length: 80 }, () => ({ x: rand(0, W), y: rand(0, H), s: rand(0.5, 1.5), v: rand(20, 60) }));
+  function makeBlocks(minH, maxH) {
+    const out = []; let x = 0;
+    while (x < 1250) { const w = rand(40, 90); out.push({ x, w, h: rand(minH, maxH), j: rand(5, 30), seed: Math.floor(rand(0, 1000)) }); x += w + rand(4, 22); }
+    return { items: out, period: x };
+  }
+  const buildings = makeBlocks(60, 210), ruins = makeBlocks(40, 150);
 
   function groundY(worldX) {
-    // gently rolling jungle floor
+    // gently rolling floor (or sea swell)
     return GROUND_BASE + Math.sin(worldX * 0.004) * 14 + Math.sin(worldX * 0.011 + 1.3) * 8;
   }
+  const difficulty = () => Math.min(distance / 4400, 1);
 
   function reset() {
     player = { x: 220, y: H / 2, vy: 0, r: 22, tilt: 0 };
-    dinos = []; sparks = []; crystals = []; particles = []; warnings = [];
+    enemies = []; sparks = []; crystals = []; particles = []; warnings = [];
     scroll = 0; speed = 260; distance = 0; bonus = 0;
-    spawnTimer = 1.2; crystalTimer = 3; chaseTimer = 6; time = 0; shake = 0; deadTimer = 0;
+    spawnTimer = 1.2; crystalTimer = 3; chaseTimer = 6; shake = 0; deadTimer = 0;
+    eraIdx = 0; prevEra = 0; eraBlend = 1; bannerT = 0; warpT = 0;
   }
   reset();
 
@@ -60,12 +155,16 @@
     let ac = null, out, music, sfx, noiseBuf, thrustGain, thrustOn = false;
     let muted = localStorage.getItem('chronoEscapeMuted') === '1';
     let mode = 'off', tempo = 92, step = 0, nextTime = 0, calmTimer = null;
+    let era = 0;
     const VOLUME = 0.7;
     const mtof = m => 440 * Math.pow(2, (m - 69) / 12);
 
-    // A-minor chase progression: Am - F - G - E
+    // A-minor chase progression: Am - F - G - E. Each era shifts key upward and swaps instruments.
     const ROOTS = [45, 41, 43, 40];
     const CHORDS = [[57, 60, 64], [53, 57, 60], [55, 59, 62], [52, 56, 59]];
+    const TRANSPOSE = [0, 2, 3, 5, 7, 8, 10];
+    const LEAD = ['square', 'triangle', 'triangle', 'square', 'sawtooth', 'sawtooth', 'square'];
+    const ARP = ['square', 'triangle', 'triangle', 'square', 'square', 'sawtooth', 'sawtooth'];
     const _ = null;
     const MELODY = [
       69, _, _, 72, _, _, 76, _, 74, _, 72, _, 69, _, _, _,
@@ -124,9 +223,10 @@
 
     function playStep(n, t, spb) {
       const s = n % 16, bar = Math.floor(n / 16) % 4, loop = Math.floor(n / 64);
-      const root = ROOTS[bar], chord = CHORDS[bar];
+      const tr = TRANSPOSE[era];
+      const root = ROOTS[bar] + tr, chord = CHORDS[bar].map(m => m + tr);
 
-      if (mode === 'calm') {   // slow, misty jungle theme for title / game-over
+      if (mode === 'calm') {   // slow, misty theme for title / game-over
         if (s === 0) {
           chord.forEach(m => tone(t, mtof(m), spb * 16, { type: 'triangle', vol: 0.05, attack: 0.5, cutoff: 1200 }));
           tone(t, mtof(root), spb * 8, { type: 'sine', vol: 0.12, attack: 0.05 });
@@ -145,9 +245,9 @@
       noise(t, 0.04, { vol: s % 4 === 2 ? 0.07 : 0.025 });
       if ([0, 3, 6, 8, 10, 11, 14].includes(s))
         tone(t, mtof(root + (s === 10 ? 12 : 0)), spb * 1.6, { type: 'sawtooth', vol: 0.12, cutoff: 500 });
-      tone(t, mtof(chord[s % 3] + 12), spb * 0.9, { type: 'square', vol: 0.022, cutoff: 2500 });
+      tone(t, mtof(chord[s % 3] + 12), spb * 0.9, { type: ARP[era], vol: 0.022, cutoff: 2500 });
       const note = MELODY[n % 64];
-      if (loop >= 1 && note != null) tone(t, mtof(note), spb * 2.5, { type: 'square', vol: 0.05, attack: 0.01, cutoff: 3000 });
+      if (loop >= 1 && note != null) tone(t, mtof(note + tr), spb * 2.5, { type: LEAD[era], vol: 0.05, attack: 0.01, cutoff: 3000 });
     }
 
     function schedule() {
@@ -164,6 +264,9 @@
       tempo = m === 'calm' ? 92 : 124;
     }
 
+    // Plays a one-shot effect at the current time, if audio has started.
+    const fx = fn => (...args) => { if (ac) fn(ac.currentTime, ...args); };
+
     return {
       init,
       get muted() { return muted; },
@@ -173,52 +276,73 @@
         if (ac) out.gain.setTargetAtTime(muted ? 0 : VOLUME, ac.currentTime, 0.02);
       },
       setTempo(bpm) { if (mode === 'chase') tempo = bpm; },
+      setEra(i) { era = i; },
       thrust(on) {
         if (!ac || on === thrustOn) return;
         thrustOn = on;
         thrustGain.gain.setTargetAtTime(on ? 0.18 : 0, ac.currentTime, 0.04);
       },
-      launch() {
-        if (!ac) return;
-        const t = ac.currentTime;
+      launch: fx(t => {
         [57, 64, 69, 76, 81].forEach((m, i) => tone(t + i * 0.06, mtof(m), 0.18, { type: 'square', vol: 0.08, dest: sfx }));
         noise(t, 0.5, { vol: 0.15, type: 'bandpass', freq: 400, sweepTo: 4000, dest: sfx });
         setMusic('chase');
-      },
-      crystal() {
-        if (!ac) return;
-        const t = ac.currentTime;
+      }),
+      warp: fx(t => {
+        tone(t, 150, 1.0, { type: 'sine', vol: 0.18, slideTo: 1800, dest: sfx });
+        tone(t + 0.05, 300, 0.9, { type: 'triangle', vol: 0.06, slideTo: 2400, dest: sfx });
+        noise(t, 1.0, { vol: 0.16, type: 'bandpass', freq: 300, sweepTo: 6000, dest: sfx });
+        [76, 81, 88, 93].forEach((m, i) => tone(t + 0.6 + i * 0.07, mtof(m + TRANSPOSE[era]), 0.4, { type: 'triangle', vol: 0.07, dest: sfx }));
+      }),
+      crystal: fx(t => {
         tone(t, mtof(88), 0.12, { type: 'triangle', vol: 0.18, dest: sfx });
         tone(t + 0.07, mtof(95), 0.3, { type: 'triangle', vol: 0.15, dest: sfx });
         tone(t + 0.07, mtof(100), 0.3, { type: 'sine', vol: 0.06, dest: sfx });
-      },
-      warning() {
-        if (!ac) return;
-        const t = ac.currentTime;
+      }),
+      warning: fx(t => {
         for (let i = 0; i < 2; i++) {
-          tone(t + i * 0.5, 880, 0.14, { type: 'square', vol: 0.06, dest: sfx });
-          tone(t + i * 0.5 + 0.18, 660, 0.14, { type: 'square', vol: 0.06, dest: sfx });
+          tone(t + i * 0.45, 880, 0.14, { type: 'square', vol: 0.06, dest: sfx });
+          tone(t + i * 0.45 + 0.18, 660, 0.14, { type: 'square', vol: 0.06, dest: sfx });
         }
-      },
-      screech(vol = 1) {
-        if (!ac) return;
-        const t = ac.currentTime;
+      }),
+      screech: fx((t, vol = 1) => {
         tone(t, 1600, 0.45, { type: 'sawtooth', vol: 0.07 * vol, slideTo: 500, cutoff: 3000, dest: sfx });
         tone(t, 2100, 0.35, { type: 'square', vol: 0.03 * vol, slideTo: 900, cutoff: 3500, dest: sfx });
         noise(t, 0.3, { vol: 0.05 * vol, type: 'bandpass', freq: 2500, sweepTo: 900, dest: sfx });
-      },
-      crash(newBest) {
-        if (!ac) return;
-        this.thrust(false);
+      }),
+      twang: fx(t => {
+        tone(t, 220, 0.15, { type: 'triangle', vol: 0.12, slideTo: 160, dest: sfx });
+        noise(t + 0.02, 0.25, { vol: 0.06, type: 'bandpass', freq: 1800, sweepTo: 600, dest: sfx });
+      }),
+      boom: fx((t, v = 0.5) => {
+        kick(t, v, sfx);
+        noise(t, 0.5, { vol: 0.3 * v, type: 'lowpass', freq: 1500, sweepTo: 120, dest: sfx });
+      }),
+      flak: fx(t => {
+        noise(t, 0.6, { vol: 0.3, type: 'lowpass', freq: 2500, sweepTo: 100, dest: sfx });
+        tone(t, 90, 0.3, { type: 'sine', vol: 0.3, slideTo: 40, dest: sfx });
+      }),
+      jet: fx(t => {
+        noise(t, 1.1, { vol: 0.22, type: 'bandpass', freq: 4000, sweepTo: 300, dest: sfx });
+        tone(t, 900, 1.0, { type: 'sawtooth', vol: 0.03, slideTo: 200, cutoff: 2000, dest: sfx });
+      }),
+      missile: fx(t => {
+        noise(t, 0.7, { vol: 0.12, type: 'bandpass', freq: 2500, sweepTo: 1200, dest: sfx });
+        tone(t, 700, 0.5, { type: 'square', vol: 0.02, slideTo: 1100, cutoff: 2500, dest: sfx });
+      }),
+      droneDash: fx(t => {
+        tone(t, 180, 0.45, { type: 'sawtooth', vol: 0.06, slideTo: 520, cutoff: 1800, dest: sfx });
+        tone(t, 186, 0.45, { type: 'sawtooth', vol: 0.05, slideTo: 530, cutoff: 1800, dest: sfx });
+      }),
+      crash: fx((t, newBest) => {
+        thrustOn = false; thrustGain.gain.setTargetAtTime(0, t, 0.04);
         setMusic('off');
-        const t = ac.currentTime;
         noise(t, 0.9, { vol: 0.5, type: 'lowpass', freq: 3000, sweepTo: 80, dest: sfx });
         kick(t, 0.8, sfx);
         tone(t, 300, 0.8, { type: 'sawtooth', vol: 0.12, slideTo: 40, cutoff: 1200, dest: sfx });
         const jingle = newBest ? [[69, 0], [72, 0.15], [76, 0.3], [81, 0.45]] : [[69, 0], [65, 0.25], [62, 0.5], [57, 0.75]];
         jingle.forEach(([m, d]) => tone(t + 0.7 + d, mtof(m), newBest ? 0.3 : 0.45, { type: 'square', vol: 0.08, cutoff: 2500, dest: sfx }));
         calmTimer = setTimeout(() => setMusic('calm'), 2600);
-      },
+      }),
     };
   })();
 
@@ -235,7 +359,10 @@
     if (e) e.preventDefault();
     Sound.init();
     if (overMuteButton(e)) { Sound.toggleMute(); return; }
-    if (state === 'title' || (state === 'dead' && deadTimer > 0.6)) { reset(); state = 'playing'; Sound.launch(); }
+    if (state === 'title' || (state === 'dead' && deadTimer > 0.6)) {
+      reset(); state = 'playing'; bannerT = 3.2;
+      Sound.setEra(0); Sound.launch();
+    }
     holding = true;
   }
   function release(e) { if (e) e.preventDefault(); holding = false; }
@@ -250,66 +377,307 @@
   window.addEventListener('touchend', release, { passive: false });
   window.addEventListener('blur', () => holding = false);
 
-  // ---------- Spawning ----------
-  const DINO_COLORS = [
-    { body: '#6b8e3a', wing: '#4f6b2a', crest: '#c0452b' },
-    { body: '#8a5a3c', wing: '#6a4028', crest: '#e0a030' },
-    { body: '#5a6f7a', wing: '#3f505a', crest: '#d04060' },
-    { body: '#7a4a6a', wing: '#5a3050', crest: '#f0c040' },
-  ];
+  // ---------- Enemies ----------
+  const PALETTES = {
+    ptero: [
+      { body: '#6b8e3a', wing: '#4f6b2a', crest: '#c0452b' },
+      { body: '#8a5a3c', wing: '#6a4028', crest: '#e0a030' },
+      { body: '#5a6f7a', wing: '#3f505a', crest: '#d04060' },
+      { body: '#7a4a6a', wing: '#5a3050', crest: '#f0c040' },
+    ],
+    eagle: [
+      { body: '#5a3a22', wing: '#3e2816', head: '#f2efe6' },
+      { body: '#7a5a2a', wing: '#5a3e18', head: '#8a6a3a' },
+      { body: '#4a4038', wing: '#2e2824', head: '#e8e0d0' },
+    ],
+    smallbird: ['#2a2024', '#3a2a20', '#20242a'],
+    biplane: [
+      { body: '#6f7a3a', wing: '#8a9450', mark: '#c03030' },
+      { body: '#a03028', wing: '#b84838', mark: '#f0f0f0' },
+      { body: '#b89a5a', wing: '#cdb070', mark: '#3050a0' },
+    ],
+    heli: [{ body: '#4a5a3a' }, { body: '#2a3a5a' }, { body: '#8a3030' }],
+    jet: [{ body: '#9aa6b4', wing: '#6e7a88' }, { body: '#7a8a6a', wing: '#5a6a4a' }, { body: '#c8ccd4', wing: '#8a909a' }],
+    minidrone: [null],
+  };
 
-  function spawnDino(fromBehind = false) {
-    const difficulty = Math.min(distance / 4000, 1);
-    const size = 0.8 + Math.random() * 0.6;
-    const types = ['straight', 'swoop', 'swoop', 'hunter'];
-    const type = types[Math.floor(Math.random() * (difficulty > 0.25 ? 4 : 3))];
-    const y = 60 + Math.random() * (GROUND_BASE - 140);
-    const d = {
-      x: fromBehind ? -80 : W + 80,
-      y, baseY: y,
-      vx: fromBehind ? speed * 0.55 + 60 : -(60 + Math.random() * 120 + difficulty * 120),
-      size, type, fromBehind,
-      phase: Math.random() * Math.PI * 2,
-      amp: 30 + Math.random() * 60,
-      flap: Math.random() * Math.PI * 2,
-      color: DINO_COLORS[Math.floor(Math.random() * DINO_COLORS.length)],
+  // Collision circles [x, y, r] for flyers, in local space facing right (scaled by size, mirrored by direction)
+  const FLYER_HITS = {
+    ptero: [[0, 0, 15], [26, -4, 9], [-22, 2, 10]],
+    eagle: [[0, 0, 15], [22, -4, 9], [-22, 0, 9]],
+    smallbird: [[0, 0, 9]],
+    biplane: [[0, -2, 14], [18, 0, 9], [-20, -2, 8]],
+    heli: [[4, 0, 16], [-24, -3, 7]],
+    jet: [[4, 0, 12], [24, 0, 8], [-18, -2, 9]],
+    minidrone: [[0, -2, 13]],
+  };
+  const localHits = (e, table) => {
+    const f = e.vx >= 0 ? 1 : -1;
+    return table.map(([ox, oy, r]) => [e.x + ox * f * e.size, e.y + oy * e.size, r * e.size]);
+  };
+  const alongHits = (e, pts) => {   // circles along a projectile's direction of travel
+    const a = Math.atan2(e.vy, e.vx);
+    return pts.map(([o, r]) => [e.x + Math.cos(a) * o, e.y + Math.sin(a) * o, r]);
+  };
+
+  const KINDS = {
+    flyer:   { update: updateFlyer, draw: drawFlyer, hits: e => localHits(e, FLYER_HITS[e.style]) },
+    drone:   { update: updateDrone, draw: drawDrone, hits: e => [[e.x, e.y - 2, 17]] },
+    archer:  { update: updateArcher, draw: drawArcher },
+    ship:    { update: updateShip, draw: drawShip, behindGround: true,
+               hits: e => [[e.x - 18, e.y - 64, 17], [e.x + 20, e.y - 58, 16], [e.x, e.y - 16, 28]] },
+    gun:     { update: updateGun, draw: drawGun },
+    balloon: { update: updateBalloon, draw: drawBalloon, hits: e => [[e.x, e.y - 20 * e.size, 30 * e.size], [e.x, e.y + 31 * e.size, 9 * e.size]] },
+    arrow:   { update: updateBallistic, draw: drawArrow, hits: e => alongHits(e, [[0, 4], [12, 4]]) },
+    ball:    { update: updateBallistic, draw: drawBall, hits: e => [[e.x, e.y, 9]] },
+    shell:   { update: updateShell, draw: drawShell, hits: e => [[e.x, e.y, 4]] },
+    burst:   { update: updateBurst, draw: drawBurst, hits: e => e.age < 0.4 ? [[e.x, e.y, e.r]] : null },
+    missile: { update: updateMissile, draw: drawMissile, hits: e => alongHits(e, [[0, 6], [11, 5]]) },
+  };
+
+  function warn(side, e, t) { e.delay = t; warnings.push({ side, e, t }); Sound.warning(); }
+  function appearSound(e) {
+    if (e.kind === 'missile') Sound.missile();
+    else if (e.style === 'jet') Sound.jet();
+    else if (e.style === 'minidrone') Sound.droneDash();
+    else if (e.style === 'ptero' || e.style === 'eagle') Sound.screech();
+  }
+
+  function flyerType() { const t = ['straight', 'swoop', 'swoop']; if (distance > 250) t.push('hunter'); return pick(t); }
+
+  function spawnFlyer(style, o = {}) {
+    const fromBehind = !!o.fromBehind;
+    const y = o.y ?? rand(60, GROUND_BASE - 100);
+    const e = {
+      kind: 'flyer', style, x: fromBehind ? -80 : W + 80, y, baseY: y,
+      vx: o.vx ?? (fromBehind ? speed * 0.55 + 60 : -(60 + Math.random() * 120 + difficulty() * 120)),
+      size: o.size ?? rand(0.8, 1.4), type: o.type || 'straight', fromBehind,
+      phase: rand(0, TAU), amp: rand(30, 90), flap: rand(0, TAU), color: o.color || pick(PALETTES[style]),
     };
     if (fromBehind) {
-      d.y = d.baseY = player.y + (Math.random() - 0.5) * 120;
-      d.type = 'hunter';
-      warnings.push({ y: d.y, t: 1.1, dino: d });
-      d.delay = 1.1;   // appears after the warning
-      Sound.warning();
-    } else if (d.type === 'hunter') Sound.screech(0.6);
-    dinos.push(d);
+      if (style !== 'jet') e.type = 'hunter';
+      e.y = e.baseY = clamp(player.y + rand(-60, 60), 50, GROUND_BASE - 80);
+      warn('left', e, 1.1);
+    } else if (e.type === 'hunter' && (style === 'ptero' || style === 'eagle')) Sound.screech(0.6);
+    enemies.push(e);
+    return e;
+  }
+
+  function flock(style, n, o) {
+    const y0 = rand(90, GROUND_BASE - 170);
+    for (let i = 0; i < n; i++) {
+      const k = Math.ceil(i / 2), side = i % 2 ? 1 : -1;
+      const e = spawnFlyer(style, { ...o, y: y0 + side * k * 18, type: 'straight', size: 1 });
+      e.x += k * 28;
+    }
+  }
+
+  // Lob a projectile in an arc so that it lands near the player's current position.
+  function lob(kind, sx, sy, pxPerSec, g, tMin, tMax, spread) {
+    const tx = player.x, ty = clamp(player.y + player.vy * 0.15 + rand(-spread, spread), 30, GROUND_BASE - 30);
+    const T = clamp(Math.hypot(tx - sx, ty - sy) / pxPerSec, tMin, tMax);
+    const e = { kind, x: sx, y: sy, vx: (tx - sx) / T, vy: (ty - sy) / T - 0.5 * g * T, g };
+    enemies.push(e);
+    return e;
+  }
+
+  function puff(x, y, n, color = '200,200,200') {
+    for (let i = 0; i < n; i++)
+      particles.push({ x, y, vx: rand(-40, 40), vy: rand(-50, 10), life: 0.8, max: 0.8, smoke: true, r: rand(4, 8), grow: 14, color });
+  }
+
+  // Era spawners: each adds enemies and returns the base delay until the next spawn.
+  function spawnJurassic() {
+    spawnFlyer('ptero', { type: flyerType() });
+    if (distance > 300 && Math.random() < 0.2) spawnFlyer('ptero', { type: 'swoop' });
+    return 1.4;
+  }
+  function spawnBirds(diff) {
+    if (Math.random() < 0.6) spawnFlyer('eagle', { type: flyerType(), size: rand(0.9, 1.3) });
+    else flock('smallbird', 5, { vx: -(150 + diff * 100) });
+    return 1.35;
+  }
+  function spawnAncient(diff) {
+    if (Math.random() < 0.6) {
+      const n = 1 + (Math.random() < 0.5 ? 1 : 0) + (diff > 0.3 && Math.random() < 0.5 ? 1 : 0);
+      for (let i = 0; i < n; i++)
+        enemies.push({ kind: 'archer', x: W + 30 + i * 55, y: GROUND_BASE, cd: rand(0.1, 0.5) + i * 0.3, shots: 2, anim: 0, aim: -2.6,
+                       color: pick(['#a03028', '#2e5a9a', '#6a7a2a', '#8a5a9a']) });
+    } else spawnFlyer('smallbird', { type: 'swoop', size: 1.4, color: '#1a1a1e' });   // crows
+    return 1.5;
+  }
+  function spawnSail(diff) {
+    const r = Math.random();
+    if (r < 0.5) enemies.push({ kind: 'ship', x: W + 90, y: GROUND_BASE, cd: rand(0.1, 0.5), shots: 2 + (diff > 0.45 ? 1 : 0), anim: 0 });
+    else if (r < 0.85) {
+      const y = rand(110, GROUND_BASE - 170);
+      enemies.push({ kind: 'balloon', x: W + 60, y, baseY: y, size: rand(0.85, 1.15), phase: rand(0, 6),
+                     colors: pick([['#d04030', '#f0d060'], ['#3060c0', '#f0f0f0'], ['#30a060', '#f0c040'], ['#a040a0', '#f0a0d0']]) });
+    } else flock('smallbird', 4, { vx: -(160 + diff * 80), color: '#f4f4f0' });   // gulls
+    return 1.55;
+  }
+  function spawnWar(diff) {
+    if (Math.random() < 0.45) enemies.push({ kind: 'gun', x: W + 40, y: GROUND_BASE, cd: rand(0.1, 0.4), shots: 2, anim: 0, angle: -2.4 });
+    else spawnFlyer('biplane', { type: flyerType(), size: rand(0.95, 1.2), vx: -(110 + Math.random() * 120 + diff * 80) });
+    return 1.4;
+  }
+  function spawnJets() {
+    const r = Math.random();
+    if (r < 0.4) {
+      const e = spawnFlyer('jet', { type: 'straight', vx: -rand(780, 950), size: 1.1, y: clamp(player.y + rand(-140, 140), 50, GROUND_BASE - 70) });
+      warn('right', e, 0.9);
+    } else if (r < 0.75) spawnFlyer('heli', { type: pick(['swoop', 'swoop', 'hunter', 'straight']), vx: -rand(90, 170), size: 1.1 });
+    else {
+      const m = { kind: 'missile', x: W + 30, y: clamp(player.y + rand(-100, 100), 50, GROUND_BASE - 70), vx: -460, vy: 0, homing: 1.2 };
+      enemies.push(m); warn('right', m, 0.7);
+    }
+    return 1.3;
+  }
+  function spawnDrones(diff) {
+    if (Math.random() < 0.55) {
+      const n = diff > 0.9 && Math.random() < 0.4 ? 2 : 1;
+      for (let i = 0; i < n; i++)
+        enemies.push({ kind: 'drone', x: W + 40 + i * 60, y: rand(70, GROUND_BASE - 100), state: 'enter',
+                       targetX: rand(560, 780) + i * 80, t: rand(1.4, 2.4) });
+    } else {   // a snaking swarm of mini drones
+      const y0 = rand(130, GROUND_BASE - 160), vx = -(180 + diff * 80), p0 = rand(0, TAU);
+      for (let i = 0; i < 5; i++) {
+        const e = spawnFlyer('minidrone', { type: 'swoop', y: y0, vx, size: 1 });
+        e.x += i * 34; e.phase = p0 - i * 0.5; e.amp = 70;
+      }
+    }
+    return 1.3;
   }
 
   function spawnCrystal() {
     crystals.push({ x: W + 30, y: 70 + Math.random() * (GROUND_BASE - 160), t: Math.random() * 6 });
   }
 
+  // ---------- Enemy behaviour ----------
+  function updateFlyer(e, dt) {
+    e.flap += dt * (e.type === 'hunter' ? 14 : 9);
+    e.x += e.vx * dt;
+    if (e.type === 'swoop') e.y = e.baseY + Math.sin(time * 2.2 + e.phase) * e.amp;
+    else if (e.type === 'hunter') {
+      const pull = e.fromBehind ? 1.6 : 0.9;
+      if (e.fromBehind ? e.x < player.x : e.x > player.x) e.y += (player.y - e.y) * Math.min(1, pull * dt);
+    }
+    e.y = clamp(e.y, 30, GROUND_BASE - 30);
+  }
+  function updateBallistic(e, dt) {
+    e.vy += e.g * dt; e.x += e.vx * dt; e.y += e.vy * dt;
+    if (e.kind === 'ball' && Math.random() < 0.5)
+      particles.push({ x: e.x, y: e.y, vx: 0, vy: -10, life: 0.5, max: 0.5, smoke: true, r: 3, grow: 8, color: '210,210,210' });
+    if (e.y > groundY(scroll + e.x) + 5) e.dead = true;
+  }
+  function updateArcher(e, dt) {
+    e.x -= speed * dt; e.y = groundY(scroll + e.x);
+    e.anim = Math.max(0, e.anim - dt);
+    if (!e.anim) e.aim = Math.atan2(player.y - (e.y - 22), player.x - e.x) + 0.3;
+    e.cd -= dt;
+    if (e.cd <= 0 && e.shots > 0 && e.x < W - 20 && e.x > player.x + 140) {
+      const a = lob('arrow', e.x + Math.cos(e.aim) * 20, e.y - 22 + Math.sin(e.aim) * 20, 560, 380, 0.5, 1.3, 30);
+      e.aim = Math.atan2(a.vy, a.vx); e.anim = 0.35; e.shots--; e.cd = rand(0.9, 1.4);
+      Sound.twang();
+    }
+  }
+  function updateShip(e, dt) {
+    e.x -= speed * dt * 0.85; e.y = groundY(scroll + e.x);
+    e.anim = Math.max(0, e.anim - dt);
+    e.cd -= dt;
+    if (e.cd <= 0 && e.shots > 0 && e.x < W - 40 && e.x > player.x + 180) {
+      lob('ball', e.x - 44, e.y - 6, 400, 320, 0.9, 1.7, 40);
+      puff(e.x - 50, e.y - 6, 8); e.anim = 0.2; e.shots--; e.cd = rand(1.0, 1.5);
+      Sound.boom(0.5);
+    }
+  }
+  function updateGun(e, dt) {
+    e.x -= speed * dt; e.y = groundY(scroll + e.x);
+    e.anim = Math.max(0, e.anim - dt);
+    if (!e.anim) e.angle = Math.atan2(player.y - (e.y - 16), player.x - e.x);
+    e.cd -= dt;
+    if (e.cd <= 0 && e.shots > 0 && e.x < W - 30 && e.x > player.x + 120) {
+      const tipX = e.x + Math.cos(e.angle) * 40, tipY = e.y - 16 + Math.sin(e.angle) * 40;
+      const tx = player.x + rand(-10, 50), ty = clamp(player.y + rand(-50, 50), 50, GROUND_BASE - 70);
+      const T = rand(0.9, 1.15);
+      enemies.push({ kind: 'shell', x: tipX, y: tipY, vx: (tx - tipX) / T, vy: (ty - tipY) / T, tx, ty, t: T, T });
+      e.angle = Math.atan2(ty - tipY, tx - tipX); e.anim = 0.3; e.shots--; e.cd = rand(1.1, 1.6);
+      puff(tipX, tipY, 6); Sound.boom(0.35);
+    }
+  }
+  function updateShell(e, dt) {
+    e.x += e.vx * dt; e.y += e.vy * dt; e.t -= dt;
+    if (e.t <= 0) {   // explode into a flak burst at the target point
+      e.kind = 'burst'; e.age = 0; e.r = 0; e.x = e.tx; e.y = e.ty;
+      shake = Math.max(shake, 3); Sound.flak();
+    }
+  }
+  function updateBurst(e, dt) {
+    e.age += dt; e.r = 44 * Math.min(1, e.age / 0.15); e.x -= speed * dt * 0.3;
+    if (e.age > 1.2) e.dead = true;
+  }
+  function updateBalloon(e, dt) {
+    e.x -= speed * dt * 0.9; e.y = e.baseY + Math.sin(time * 1.5 + e.phase) * 10;
+  }
+  function updateMissile(e, dt) {
+    if (e.homing > 0) {
+      e.homing -= dt;
+      const want = clamp((player.y - e.y) * 2.2, -260, 260);
+      e.vy += (want - e.vy) * Math.min(1, 3 * dt);
+    }
+    e.x += e.vx * dt; e.y += e.vy * dt;
+    const a = Math.atan2(e.vy, e.vx);
+    if (Math.random() < 0.7)
+      particles.push({ x: e.x - Math.cos(a) * 14, y: e.y - Math.sin(a) * 14, vx: rand(-20, 20), vy: rand(-15, 5), life: 0.7, max: 0.7, smoke: true, r: 3, grow: 10, color: '225,225,225' });
+    if (e.y > groundY(scroll + e.x)) e.dead = true;
+  }
+  function updateDrone(e, dt) {
+    if (e.state === 'enter') { e.x -= speed * 0.6 * dt; if (e.x <= e.targetX) e.state = 'hover'; }
+    else if (e.state === 'hover') {
+      e.y += (player.y - e.y) * Math.min(1, 1.8 * dt);
+      e.t -= dt; if (e.t <= 0) { e.state = 'charge'; e.t = 0.6; }
+    } else if (e.state === 'charge') { e.t -= dt; if (e.t <= 0) { e.state = 'dash'; Sound.droneDash(); } }
+    else e.x -= 800 * dt;
+    e.y = clamp(e.y, 40, GROUND_BASE - 40);
+  }
+
   // ---------- Update ----------
+  function enterEra(i) {
+    prevEra = eraIdx; eraIdx = i; eraBlend = 0; bannerT = 3.2; warpT = 1;
+    spawnTimer = Math.max(spawnTimer, 1.4); chaseTimer = Math.max(chaseTimer, 4);
+    Sound.setEra(i); Sound.warp();
+    for (let k = 0; k < 30; k++) {
+      const a = rand(0, TAU), v = rand(150, 400);
+      particles.push({ x: player.x, y: player.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0.7, max: 0.7, color: '#8ff' });
+    }
+  }
+
   function update(dt) {
     time += dt;
     if (shake > 0) shake = Math.max(0, shake - dt * 30);
+    eraBlend = Math.min(1, eraBlend + dt / 1.5);
+    bannerT = Math.max(0, bannerT - dt);
+    warpT = Math.max(0, warpT - dt);
 
     if (state !== 'playing') {
       if (state === 'dead') deadTimer += dt;
       if (state === 'title') { player.y = H / 2 + Math.sin(time * 2) * 20; emitSparks(dt); }
       updateParticles(dt);
-      if (state === 'dead') { scroll += speed * dt * 0.15; }
+      if (state === 'dead') scroll += speed * dt * 0.15;
       else scroll += 120 * dt;
       return;
     }
 
-    // Speed ramps up
+    // Speed ramps up; centuries fly by
     speed = 260 + Math.min(distance / 18, 280);
     scroll += speed * dt;
     distance += speed * dt / 10;
+    const ei = eraIndexAt(distance);
+    if (ei !== eraIdx) enterEra(ei);
 
     // Player physics
     player.vy += (holding ? THRUST : GRAVITY) * dt * (holding ? 0.55 : 1);
-    player.vy = Math.max(-MAX_VY, Math.min(MAX_VY, player.vy));
+    player.vy = clamp(player.vy, -MAX_VY, MAX_VY);
     player.y += player.vy * dt;
     player.tilt = player.vy / MAX_VY * 0.35;
     emitSparks(dt);
@@ -321,17 +689,15 @@
     if (player.y + player.r * 0.8 > gy || player.y - player.r < SKY_LIMIT) return crash();
 
     // Spawning
-    const difficulty = Math.min(distance / 4000, 1);
+    const era = ERAS[eraIdx], diff = difficulty();
     spawnTimer -= dt;
-    if (spawnTimer <= 0) {
-      spawnDino();
-      if (difficulty > 0.5 && Math.random() < 0.3) spawnDino();
-      spawnTimer = 1.5 - difficulty * 0.85 + Math.random() * 0.5;
-    }
-    chaseTimer -= dt;
-    if (chaseTimer <= 0 && distance > 150) {
-      spawnDino(true);
-      chaseTimer = 7 - difficulty * 3.5 + Math.random() * 3;
+    if (spawnTimer <= 0) spawnTimer = era.spawn(diff) * (1 - diff * 0.4) + rand(0, 0.5);
+    if (era.hunter && distance > 150) {
+      chaseTimer -= dt;
+      if (chaseTimer <= 0) {
+        spawnFlyer(era.hunter, { fromBehind: true, vx: era.hunter === 'jet' ? 950 : undefined, size: era.hunter === 'minidrone' ? 1.4 : undefined });
+        chaseTimer = 7 - diff * 3.5 + rand(0, 3);
+      }
     }
     crystalTimer -= dt;
     if (crystalTimer <= 0) { spawnCrystal(); crystalTimer = 2.5 + Math.random() * 3; }
@@ -340,28 +706,18 @@
     warnings.forEach(w => w.t -= dt);
     warnings = warnings.filter(w => w.t > 0);
 
-    // Dinos
-    for (const d of dinos) {
-      if (d.delay > 0) { d.delay -= dt; if (d.delay > 0) continue; Sound.screech(); }
-      d.flap += dt * (d.type === 'hunter' ? 14 : 9);
-      d.x += d.vx * dt;
-      if (d.type === 'swoop') {
-        d.y = d.baseY + Math.sin(time * 2.2 + d.phase) * d.amp;
-      } else if (d.type === 'hunter') {
-        const pull = d.fromBehind ? 1.6 : 0.9;
-        if (d.fromBehind ? d.x < player.x : d.x > player.x) d.y += (player.y - d.y) * Math.min(1, pull * dt);
-      }
-      d.y = Math.max(30, Math.min(GROUND_BASE - 30, d.y));
-      // collision: a few circles along the body
-      const s = d.size;
-      const hits = [[0, 0, 15], [-26 * s * Math.sign(-d.vx || 1), -4, 9], [22 * s * Math.sign(-d.vx || 1), 2, 10]];
-      for (const [ox, oy, rr] of hits) {
-        const dx = d.x + ox - player.x, dy = d.y + oy * s - player.y;
-        const rad = rr * s + player.r * 0.82;
+    // Enemies
+    for (const e of enemies) {
+      if (e.delay > 0) { e.delay -= dt; if (e.delay > 0) continue; appearSound(e); }
+      KINDS[e.kind].update(e, dt);
+      const hits = KINDS[e.kind].hits?.(e);
+      if (!hits) continue;
+      for (const [hx, hy, hr] of hits) {
+        const dx = hx - player.x, dy = hy - player.y, rad = hr + player.r * 0.8;
         if (dx * dx + dy * dy < rad * rad) return crash();
       }
     }
-    dinos = dinos.filter(d => d.x > -200 && d.x < W + 250);
+    enemies = enemies.filter(e => !e.dead && e.x > -260 && e.x < W + 320 && e.y < H + 60 && e.y > -300);
 
     // Crystals
     for (const c of crystals) {
@@ -392,8 +748,9 @@
   function updateParticles(dt) {
     for (const p of sparks) { p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt; }
     sparks = sparks.filter(p => p.life > 0);
-    for (const p of particles) { p.x += p.vx * dt; p.y += p.vy * dt; if (!p.text) p.vy += 300 * dt; p.life -= dt; }
+    for (const p of particles) { p.x += p.vx * dt; p.y += p.vy * dt; if (!p.text && !p.smoke) p.vy += 300 * dt; p.life -= dt; }
     particles = particles.filter(p => p.life > 0);
+    if (particles.length > 500) particles.splice(0, particles.length - 500);
   }
 
   function crash() {
@@ -402,90 +759,306 @@
     Sound.crash(score > best);
     if (score > best) { best = score; localStorage.setItem('chronoEscapeBest', best); }
     for (let i = 0; i < 50; i++) {
-      const a = Math.random() * Math.PI * 2, v = 80 + Math.random() * 320;
+      const a = Math.random() * TAU, v = 80 + Math.random() * 320;
       particles.push({ x: player.x, y: player.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 100, life: 1.2, max: 1.2,
                        color: ['#ffcf4a', '#ff7a2a', '#b07a3a', '#8ff'][i % 4] });
     }
   }
 
-  // ---------- Drawing ----------
+  // ---------- Scenery ----------
+  // Draws repeating items in a parallax layer that scrolls at `factor` x the ground speed.
+  function repeatX(period, factor, items, drawItem) {
+    const off = (scroll * factor) % period;
+    items.forEach((it, i) => {
+      for (const rep of [0, period]) {
+        const x = it.x - off + rep;
+        if (x > -300 && x < W + 300) drawItem(it, x, i);
+      }
+    });
+  }
+
+  function drawVolcanoes() {
+    repeatX(1400, 0.12, volcanoes, (v, x) => {
+      const base = GROUND_BASE + 10;
+      poly('#4a1f24', x - v.w / 2, base, x - 22, base - v.h, x + 22, base - v.h, x + v.w / 2, base);
+      ellipse(x, base - v.h, 22, 5, '#ff6a20');
+      ctx.strokeStyle = 'rgba(255,100,30,0.8)'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(x - 8, base - v.h); ctx.quadraticCurveTo(x - 25, base - v.h * 0.6, x - 40, base - v.h * 0.25); ctx.stroke();
+      for (let i = 0; i < 4; i++) {
+        const t = (time * 0.4 + i * 0.25) % 1;
+        circle(x + Math.sin(t * 4 + i) * 12 + t * 40, base - v.h - t * 110, 14 + t * 30, `rgba(60,40,45,${0.35 * (1 - t)})`);
+      }
+    });
+  }
+  function drawPalms() {
+    repeatX(1260, 0.35, trees, (t, x) => {
+      const base = GROUND_BASE + 6;
+      ctx.strokeStyle = '#3a2418'; ctx.lineWidth = 7;
+      ctx.beginPath(); ctx.moveTo(x, base); ctx.quadraticCurveTo(x + 10, base - t.h / 2, x + 4, base - t.h); ctx.stroke();
+      ctx.fillStyle = '#2f3a1c';
+      for (let k = 0; k < 6; k++) {
+        ctx.save(); ctx.translate(x + 4, base - t.h); ctx.rotate((k - 2.5) * 0.55);
+        ellipse(0, -26, 7, 28); ctx.restore();
+      }
+    });
+  }
+  function drawFerns() {
+    repeatX(1248, 1, ferns, (f, x) => {
+      const y = groundY(scroll + x) + 2;
+      ctx.fillStyle = '#3f5a1e';
+      for (let k = -2; k <= 2; k++) {
+        ctx.save(); ctx.translate(x, y); ctx.rotate(k * 0.4 + Math.sin(time * 2 + x) * 0.05); ctx.scale(f.s, f.s);
+        ellipse(0, -16, 4, 18); ctx.restore();
+      }
+    });
+  }
+
+  function drawSnowPeaks() {
+    repeatX(1500, 0.12, peaks, (p, x) => {
+      const base = GROUND_BASE + 10, top = base - p.h;
+      poly('#5a6f8f', x - p.w / 2, base, x, top, x + p.w / 2, base);
+      poly('rgba(20,30,60,0.25)', x, top, x + p.w / 2, base, x + p.w * 0.1, base);
+      poly('#eef4fa', x - p.w * 0.17, base - p.h * 0.66, x, top, x + p.w * 0.17, base - p.h * 0.66,
+           x + p.w * 0.09, base - p.h * 0.6, x + p.w * 0.03, base - p.h * 0.68, x - p.w * 0.05, base - p.h * 0.58);
+    });
+  }
+  function drawPines() {
+    repeatX(1260, 0.35, trees, (t, x) => {
+      const base = GROUND_BASE + 6;
+      ctx.fillStyle = '#3a2a20'; ctx.fillRect(x - 3, base - 14, 6, 14);
+      for (let k = 0; k < 3; k++) {
+        const w = 30 - k * 7, yb = base - 10 - k * t.h * 0.25, tip = yb - t.h * 0.42;
+        poly('#1e3a30', x - w, yb, x, tip, x + w, yb);
+        poly('#e8f0f6', x - w * 0.35, tip + (yb - tip) * 0.35, x, tip, x + w * 0.35, tip + (yb - tip) * 0.35);
+      }
+    });
+  }
+  function drawRocks() {
+    repeatX(1248, 1, ferns, (f, x) => {
+      const y = groundY(scroll + x);
+      if (f.s > 1) { ellipse(x, y - 4, 10 * f.s, 7 * f.s, '#7a8a9a'); ellipse(x, y - 8 * f.s, 7 * f.s, 3 * f.s, '#ffffff'); }
+      else ellipse(x, y - 1, 14 * f.s, 4, '#f4f8fb');
+    });
+  }
+  function drawSnow() {
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    for (const f of flakes) {
+      const x = (((f.x - scroll * 0.6 * f.s - time * 15 * f.s) % W) + W) % W, y = (f.y + time * f.v) % H;
+      circle(x, y, 1.2 * f.s + 0.4);
+    }
+  }
+
+  function drawPyramids() {
+    repeatX(1500, 0.12, pyramids, (p, x) => {
+      const base = GROUND_BASE + 12;
+      poly('#d9b074', x - p.w / 2, base, x, base - p.h, x, base);
+      poly('#a9814c', x, base - p.h, x + p.w / 2, base, x, base);
+    });
+  }
+  function drawCastles() {
+    repeatX(1300, 0.35, castles, (c, x) => {
+      const base = GROUND_BASE + 8, stone = '#7a6a5c';
+      ctx.fillStyle = stone; ctx.fillRect(x - 110, base - 60, 220, 60);
+      for (let i = 0; i < 11; i++) ctx.fillRect(x - 110 + i * 20, base - 70, 11, 10);
+      ctx.fillStyle = '#3a2e26'; ctx.beginPath(); ctx.arc(x, base - 22, 16, Math.PI, 0); ctx.fillRect(x - 16, base - 22, 32, 22); ctx.fill();
+      for (const tx of [x - 110, x + 110]) {
+        ctx.fillStyle = stone; ctx.fillRect(tx - 22, base - 120, 44, 120);
+        ctx.fillStyle = '#3a2e26'; ctx.fillRect(tx - 2, base - 100, 4, 12); ctx.fillRect(tx - 2, base - 70, 4, 12);
+        poly('#6a3030', tx - 26, base - 120, tx, base - 160, tx + 26, base - 120);
+        ctx.strokeStyle = '#3a2e26'; ctx.lineWidth = 2; line(tx, base - 160, tx, base - 180);
+        ctx.fillStyle = '#c03030'; ctx.beginPath(); ctx.moveTo(tx, base - 180);
+        ctx.quadraticCurveTo(tx + 9, base - 182 + Math.sin(time * 6 + tx) * 3, tx + 18, base - 176); ctx.lineTo(tx, base - 171); ctx.fill();
+      }
+    });
+  }
+  function grassTufts(color) {
+    ctx.strokeStyle = color; ctx.lineWidth = 2;
+    repeatX(1248, 1, ferns, (f, x) => {
+      const y = groundY(scroll + x) + 2;
+      for (let k = -2; k <= 2; k++) line(x, y, x + k * 4 * f.s, y - (12 - Math.abs(k) * 2) * f.s);
+    });
+  }
+  function drawDryGrass() { grassTufts('#9a7a3a'); }
+  function drawGreenGrass() { grassTufts('#4a6a32'); }
+
+  function drawIslands() {
+    repeatX(1500, 0.1, islands, (il, x) => {
+      const base = GROUND_BASE + 14;
+      ctx.fillStyle = '#2c4636'; ctx.beginPath(); ctx.ellipse(x, base, il.w / 2, il.h, 0, Math.PI, 0); ctx.fill();
+      ctx.strokeStyle = '#2c3a2a'; ctx.lineWidth = 4; line(x - 30, base - il.h + 4, x - 24, base - il.h - 30);
+      ctx.fillStyle = '#2c4636';
+      for (let k = 0; k < 5; k++) { ctx.save(); ctx.translate(x - 24, base - il.h - 30); ctx.rotate((k - 2) * 0.6); ellipse(0, -12, 4, 14); ctx.restore(); }
+      if (il.light) {
+        const lx = x + il.w * 0.15, lb = base - il.h * 0.8;
+        poly('#f0ece0', lx - 9, lb, lx - 6, lb - 60, lx + 6, lb - 60, lx + 9, lb);
+        ctx.fillStyle = '#c03030'; ctx.fillRect(lx - 8, lb - 20, 16, 8); ctx.fillRect(lx - 7, lb - 44, 14, 8);
+        circle(lx, lb - 66, 6, '#ffe080');
+        const a = time * 1.5;
+        ctx.fillStyle = 'rgba(255,240,180,0.15)';
+        ctx.beginPath(); ctx.moveTo(lx, lb - 66);
+        ctx.lineTo(lx + Math.cos(a - 0.08) * 400, lb - 66 + Math.sin(a - 0.08) * 120);
+        ctx.lineTo(lx + Math.cos(a + 0.08) * 400, lb - 66 + Math.sin(a + 0.08) * 120); ctx.fill();
+      }
+    });
+  }
+  function drawWaves() {
+    ctx.strokeStyle = 'rgba(220,240,250,0.8)'; ctx.lineWidth = 2;
+    const off = scroll % 40;
+    for (let x = -off; x < W + 40; x += 40) {
+      const y = groundY(scroll + x);
+      ctx.beginPath(); ctx.arc(x, y + 6, 9, Math.PI * 1.15, Math.PI * 1.85); ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(160,210,240,0.35)';
+    const off2 = (scroll * 0.8 + time * 20) % 70;
+    for (let x = -off2; x < W + 70; x += 70) { line(x, GROUND_BASE + 24, x + 26, GROUND_BASE + 24); line(x + 35, GROUND_BASE + 44, x + 55, GROUND_BASE + 44); }
+  }
+
+  function drawRuins() {
+    // sweeping searchlights
+    for (const [bx, ph] of [[250, 0], [700, 2]]) {
+      const a = -Math.PI / 2 + Math.sin(time * 0.6 + ph) * 0.5;
+      ctx.fillStyle = 'rgba(255,245,200,0.10)';
+      ctx.beginPath(); ctx.moveTo(bx, GROUND_BASE);
+      ctx.lineTo(bx + Math.cos(a - 0.05) * 600, GROUND_BASE + Math.sin(a - 0.05) * 600);
+      ctx.lineTo(bx + Math.cos(a + 0.05) * 600, GROUND_BASE + Math.sin(a + 0.05) * 600); ctx.fill();
+    }
+    repeatX(ruins.period, 0.12, ruins.items, (b, x, i) => {
+      const base = GROUND_BASE + 12, top = base - b.h;
+      poly('#2c2626', x, base, x, top, x + b.w * 0.3, top + b.j, x + b.w * 0.55, top - b.j * 0.5, x + b.w * 0.8, top + b.j * 1.4, x + b.w, top + b.h * 0.3, x + b.w, base);
+      for (let r = 0; r < Math.floor(b.h / 26) - 1; r++)
+        for (let c = 0; c < Math.floor(b.w / 18); c++) {
+          ctx.fillStyle = (b.seed + r * 3 + c) % 9 === 0 ? '#c06030' : '#4a3e38';
+          ctx.fillRect(x + 6 + c * 18, base - 22 - r * 26, 7, 10);
+        }
+      if (i % 3 === 0) for (let k = 0; k < 3; k++) {
+        const t = (time * 0.35 + k / 3) % 1;
+        circle(x + b.w / 2 + t * 30, top - t * 90, 10 + t * 26, `rgba(40,36,36,${0.4 * (1 - t)})`);
+      }
+    });
+  }
+  function drawBarbedWire() {
+    repeatX(1260, 0.35, trees, (t, x) => {
+      const base = GROUND_BASE + 6;
+      ctx.strokeStyle = '#2a2018'; ctx.lineWidth = 5; line(x, base, x + 4, base - t.h * 0.8);
+      ctx.lineWidth = 3; line(x + 2, base - t.h * 0.45, x - 18, base - t.h * 0.7); line(x + 3, base - t.h * 0.6, x + 20, base - t.h * 0.85);
+    });
+    ctx.strokeStyle = '#4a3e30'; ctx.lineWidth = 1.5;
+    const off = (scroll * 0.35) % 22;
+    for (let x = -off - 22; x < W + 22; x += 22) { ctx.beginPath(); ctx.arc(x, GROUND_BASE - 6, 9, 0, TAU); ctx.stroke(); }
+  }
+  function drawCraters() {
+    repeatX(1248, 1, ferns, (f, x) => {
+      if (f.s < 1) return;
+      const y = groundY(scroll + x);
+      ellipse(x, y + 7, 20 * f.s, 5, '#241a12');
+      ctx.strokeStyle = '#5a4630'; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(x, y + 6, 22 * f.s, 6, 0, Math.PI, TAU); ctx.stroke();
+    });
+  }
+  function drawAsh() {
+    for (const f of flakes) {
+      const x = (((f.x - scroll * 0.4 * f.s - time * 25) % W) + W) % W, y = (f.y + time * f.v * 0.4) % H;
+      circle(x, y, 1.4 * f.s, f.s > 1.35 ? 'rgba(255,140,60,0.8)' : 'rgba(60,50,50,0.6)');
+    }
+  }
+
+  function drawSkyline() {
+    repeatX(buildings.period, 0.15, buildings.items, (b, x) => {
+      const base = GROUND_BASE + 10;
+      ctx.fillStyle = '#5e7088'; ctx.fillRect(x, base - b.h, b.w, b.h);
+      ctx.fillStyle = '#8aa0b8';
+      for (let r = 0; r < Math.floor(b.h / 16) - 1; r++)
+        for (let c = 0; c < Math.floor((b.w - 6) / 12); c++) ctx.fillRect(x + 6 + c * 12, base - b.h + 8 + r * 16, 5, 7);
+      if (b.h > 170) { ctx.strokeStyle = '#5e7088'; ctx.lineWidth = 2; line(x + b.w / 2, base - b.h, x + b.w / 2, base - b.h - 24); }
+    });
+  }
+  function drawClouds() {
+    repeatX(1500, 0.25, clouds, (c, x) => {
+      ctx.fillStyle = 'rgba(255,255,255,0.85)';
+      circle(x, c.y, 26 * c.s); circle(x + 28 * c.s, c.y - 10 * c.s, 32 * c.s); circle(x + 60 * c.s, c.y, 24 * c.s); circle(x + 30 * c.s, c.y + 8 * c.s, 28 * c.s);
+    });
+  }
+
+  function drawNeonCity() {
+    repeatX(buildings.period, 0.15, buildings.items, (b, x) => {
+      const base = GROUND_BASE + 10, h = b.h * 1.15;
+      ctx.fillStyle = '#1a1236'; ctx.fillRect(x, base - h, b.w, h);
+      for (let r = 0; r < Math.floor(h / 16) - 1; r++)
+        for (let c = 0; c < Math.floor((b.w - 6) / 12); c++) {
+          const hsh = (b.seed + r * 7 + c * 13) % 7;
+          if (hsh > 1 || (b.seed + r + c + Math.floor(time * 2)) % 23 === 0) continue;
+          ctx.fillStyle = hsh === 0 ? '#3af0ff' : '#ff4ad8';
+          ctx.fillRect(x + 6 + c * 12, base - h + 8 + r * 16, 5, 7);
+        }
+      if (h > 190) {
+        ctx.strokeStyle = '#2a2050'; ctx.lineWidth = 2; line(x + b.w / 2, base - h, x + b.w / 2, base - h - 26);
+        if (Math.sin(time * 4 + b.seed) > 0) circle(x + b.w / 2, base - h - 27, 2.5, '#ff2040');
+      }
+    });
+  }
+  function drawPylons() {
+    repeatX(1260, 0.35, trees, (t, x, i) => {
+      const base = GROUND_BASE + 6;
+      if (i % 2) { ctx.strokeStyle = '#3af0ff'; ctx.lineWidth = 2; line(x, base, x, base - 50); circle(x, base - 52, 4, '#3af0ff'); return; }
+      ctx.strokeStyle = 'rgba(255,58,208,0.3)'; ctx.lineWidth = 8; line(x, base, x, base - 170);
+      ctx.strokeStyle = '#ff3ad0'; ctx.lineWidth = 2; line(x, base, x, base - 170);
+      ctx.fillStyle = 'rgba(58,240,255,0.12)'; ctx.fillRect(x + 4, base - 172, 74, 42);
+      ctx.strokeStyle = '#3af0ff'; ctx.lineWidth = 2; ctx.strokeRect(x + 4, base - 172, 74, 42);
+      ctx.fillStyle = '#3af0ff'; ctx.font = 'bold 15px Trebuchet MS'; ctx.textAlign = 'center';
+      ctx.fillText(Math.sin(time * 2 + i) > 0 ? 'NO FLY' : 'ZONE', x + 41, base - 145);
+    });
+  }
+  function drawGrid() {
+    ctx.strokeStyle = 'rgba(255,58,208,0.35)'; ctx.lineWidth = 1.5;
+    for (const dy of [14, 30, 52]) line(0, GROUND_BASE + dy, W, GROUND_BASE + dy);
+    const off = scroll % 60;
+    for (let x = -off; x < W + 60; x += 60) line(x, groundY(scroll + x) + 2, x + (x - W / 2) * 0.6, H);
+  }
+
+  function drawSun(e) {
+    const [x, y, r, c] = e.sun;
+    const g = ctx.createRadialGradient(x, y, 10, x, y, r);
+    g.addColorStop(0, `rgba(${c},1)`); g.addColorStop(0.35, `rgba(${c},0.7)`); g.addColorStop(1, `rgba(${c},0)`);
+    ctx.fillStyle = g; circle(x, y, r);
+  }
+
+  // Draws the old era's layer fading out and the new era's layer fading in.
+  function crossfade(fa, fb, k) {
+    if (k < 1 && fa) { ctx.globalAlpha = 1 - k; fa(); }
+    if (fb) { ctx.globalAlpha = k; fb(); }
+    ctx.globalAlpha = 1;
+  }
+
   function drawBackground() {
+    const A = ERAS[prevEra], B = ERAS[eraIdx], k = prevEra === eraIdx ? 1 : eraBlend;
     const g = ctx.createLinearGradient(0, 0, 0, H);
-    g.addColorStop(0, '#2a0f2e'); g.addColorStop(0.45, '#a83a2a'); g.addColorStop(0.75, '#f08a3a'); g.addColorStop(1, '#f7c46a');
+    [0, 0.45, 0.75, 1].forEach((p, i) => g.addColorStop(p, mix(A.sky[i], B.sky[i], k)));
     ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
 
-    ctx.fillStyle = 'rgba(255,240,220,0.7)';
-    for (const s of stars) { ctx.globalAlpha = 0.3 + 0.3 * Math.sin(time * 2 + s.x); ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, 7); ctx.fill(); }
-    ctx.globalAlpha = 1;
-
-    // Big prehistoric sun
-    const sg = ctx.createRadialGradient(760, 300, 10, 760, 300, 140);
-    sg.addColorStop(0, 'rgba(255,230,150,1)'); sg.addColorStop(0.35, 'rgba(255,170,80,0.7)'); sg.addColorStop(1, 'rgba(255,120,60,0)');
-    ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(760, 300, 140, 0, 7); ctx.fill();
-
-    // Volcanoes (far parallax)
-    const vOff = (scroll * 0.12) % 1400;
-    for (const v of volcanoes) {
-      for (const rep of [0, 1400]) {
-        const x = v.x - vOff + rep, base = GROUND_BASE + 10;
-        ctx.fillStyle = '#4a1f24';
-        ctx.beginPath(); ctx.moveTo(x - v.w / 2, base); ctx.lineTo(x - 22, base - v.h); ctx.lineTo(x + 22, base - v.h); ctx.lineTo(x + v.w / 2, base); ctx.fill();
-        // lava glow at crater
-        ctx.fillStyle = '#ff6a20'; ctx.beginPath(); ctx.ellipse(x, base - v.h, 22, 5, 0, 0, 7); ctx.fill();
-        ctx.strokeStyle = 'rgba(255,100,30,0.8)'; ctx.lineWidth = 3;
-        ctx.beginPath(); ctx.moveTo(x - 8, base - v.h); ctx.quadraticCurveTo(x - 25, base - v.h * 0.6, x - 40, base - v.h * 0.25); ctx.stroke();
-        // smoke
-        for (let i = 0; i < 4; i++) {
-          const t = (time * 0.4 + i * 0.25) % 1;
-          ctx.fillStyle = `rgba(60,40,45,${0.35 * (1 - t)})`;
-          ctx.beginPath(); ctx.arc(x + Math.sin(t * 4 + i) * 12 + t * 40, base - v.h - t * 110, 14 + t * 30, 0, 7); ctx.fill();
-        }
-      }
+    const starA = lerp(A.stars, B.stars, k);
+    if (starA > 0) {
+      for (const s of stars) { ctx.globalAlpha = starA * (0.5 + 0.5 * Math.sin(time * 2 + s.x)); circle(s.x, s.y, s.r, '#fff0dc'); }
+      ctx.globalAlpha = 1;
     }
-
-    // Mid trees (palms / cycads)
-    const tOff = (scroll * 0.35) % 1260;
-    for (const t of trees) {
-      for (const rep of [0, 1260]) {
-        const x = t.x - tOff + rep, base = GROUND_BASE + 6;
-        if (x < -80 || x > W + 80) continue;
-        ctx.strokeStyle = '#3a2418'; ctx.lineWidth = 7;
-        ctx.beginPath(); ctx.moveTo(x, base); ctx.quadraticCurveTo(x + 10, base - t.h / 2, x + 4, base - t.h); ctx.stroke();
-        ctx.fillStyle = '#2f3a1c';
-        for (let k = 0; k < 6; k++) {
-          const a = -Math.PI / 2 + (k - 2.5) * 0.55;
-          ctx.save(); ctx.translate(x + 4, base - t.h); ctx.rotate(a + Math.PI / 2);
-          ctx.beginPath(); ctx.ellipse(0, -26, 7, 28, 0, 0, 7); ctx.fill(); ctx.restore();
-        }
-      }
-    }
+    crossfade(() => drawSun(A), () => drawSun(B), k);
+    crossfade(A.far, B.far, k);
+    crossfade(A.mid, B.mid, k);
   }
 
   function drawGround() {
-    // Jungle floor
-    ctx.fillStyle = '#2b3a17';
+    const A = ERAS[prevEra], B = ERAS[eraIdx], k = prevEra === eraIdx ? 1 : eraBlend;
+    ctx.fillStyle = mix(A.ground, B.ground, k);
     ctx.beginPath(); ctx.moveTo(0, H);
     for (let x = 0; x <= W; x += 8) ctx.lineTo(x, groundY(scroll + x));
     ctx.lineTo(W, H); ctx.fill();
-    ctx.strokeStyle = '#5c7a2a'; ctx.lineWidth = 3;
+    ctx.strokeStyle = mix(A.edge, B.edge, k); ctx.lineWidth = 3;
     ctx.beginPath();
     for (let x = 0; x <= W; x += 8) x === 0 ? ctx.moveTo(x, groundY(scroll + x)) : ctx.lineTo(x, groundY(scroll + x));
     ctx.stroke();
-    // Ferns
-    const fOff = scroll % 1248;
-    for (const f of ferns) {
-      for (const rep of [0, 1248]) {
-        const x = f.x - fOff + rep; if (x < -40 || x > W + 40) continue;
-        const y = groundY(scroll + x) + 2;
-        ctx.fillStyle = '#3f5a1e';
-        for (let k = -2; k <= 2; k++) {
-          ctx.save(); ctx.translate(x, y); ctx.rotate(k * 0.4 + Math.sin(time * 2 + x) * 0.05); ctx.scale(f.s, f.s);
-          ctx.beginPath(); ctx.ellipse(0, -16, 4, 18, 0, 0, 7); ctx.fill(); ctx.restore();
-        }
-      }
-    }
+    crossfade(A.deco, B.deco, k);
+    crossfade(A.weather, B.weather, k);
   }
 
+  // ---------- Sprites ----------
   function drawTimeMachine() {
     const { x, y } = player;
     ctx.save(); ctx.translate(x, y); ctx.rotate(state === 'dead' ? 0 : player.tilt);
@@ -493,7 +1066,7 @@
     // Temporal aura
     const aura = ctx.createRadialGradient(0, 0, 10, 0, 0, 50);
     aura.addColorStop(0, 'rgba(120,255,255,0.25)'); aura.addColorStop(1, 'rgba(120,255,255,0)');
-    ctx.fillStyle = aura; ctx.beginPath(); ctx.arc(0, 0, 50, 0, 7); ctx.fill();
+    ctx.fillStyle = aura; circle(0, 0, 50);
 
     // Rear thruster coils
     ctx.fillStyle = '#5a3a1a';
@@ -504,90 +1077,253 @@
     const hull = ctx.createLinearGradient(0, -24, 0, 24);
     hull.addColorStop(0, '#f6d27a'); hull.addColorStop(0.5, '#c08a2e'); hull.addColorStop(1, '#6a4512');
     ctx.fillStyle = hull;
-    ctx.beginPath(); ctx.ellipse(0, 4, 30, 17, 0, 0, 7); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(0, 4, 30, 17, 0, 0, TAU); ctx.fill();
     ctx.strokeStyle = '#4a2e0a'; ctx.lineWidth = 2; ctx.stroke();
 
     // Rivets
-    ctx.fillStyle = '#ffe9a8';
-    for (let i = -3; i <= 3; i++) { ctx.beginPath(); ctx.arc(i * 8, 15, 1.5, 0, 7); ctx.fill(); }
+    for (let i = -3; i <= 3; i++) circle(i * 8, 15, 1.5, '#ffe9a8');
 
     // Glass dome with pilot
     ctx.fillStyle = 'rgba(160,240,255,0.45)';
     ctx.beginPath(); ctx.ellipse(4, -8, 15, 13, 0, Math.PI, 0); ctx.fill();
     ctx.strokeStyle = '#4a2e0a'; ctx.stroke();
-    ctx.fillStyle = '#2a1a10'; ctx.beginPath(); ctx.arc(6, -10, 5, 0, 7); ctx.fill();          // head
-    ctx.fillStyle = '#9ff'; ctx.fillRect(4, -12, 7, 2.5);                                         // goggles
-    ctx.fillStyle = 'rgba(255,255,255,0.6)'; ctx.beginPath(); ctx.ellipse(-2, -14, 3, 5, -0.6, 0, 7); ctx.fill();
+    circle(6, -10, 5, '#2a1a10');                                         // head
+    ctx.fillStyle = '#9ff'; ctx.fillRect(4, -12, 7, 2.5);                 // goggles
+    ctx.fillStyle = 'rgba(255,255,255,0.6)'; ctx.beginPath(); ctx.ellipse(-2, -14, 3, 5, -0.6, 0, TAU); ctx.fill();
 
-    // Clock face on the side
-    ctx.fillStyle = '#fff6dc'; ctx.beginPath(); ctx.arc(-10, 5, 8, 0, 7); ctx.fill();
+    // Clock face on the side (spins faster the further through time you go)
+    circle(-10, 5, 8, '#fff6dc');
     ctx.strokeStyle = '#4a2e0a'; ctx.lineWidth = 1.5; ctx.stroke();
-    const spin = state === 'playing' ? time * 12 : time * 2;
+    const spin = state === 'playing' ? time * (12 + eraIdx * 4) : time * 2;
     ctx.strokeStyle = '#2a1a10'; ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.moveTo(-10, 5); ctx.lineTo(-10 + Math.cos(-spin) * 6, 5 + Math.sin(-spin) * 6); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(-10, 5); ctx.lineTo(-10 + Math.cos(-spin / 12) * 4, 5 + Math.sin(-spin / 12) * 4); ctx.stroke();
+    line(-10, 5, -10 + Math.cos(-spin) * 6, 5 + Math.sin(-spin) * 6);
+    line(-10, 5, -10 + Math.cos(-spin / 12) * 4, 5 + Math.sin(-spin / 12) * 4);
 
     // Nose antenna with flux bulb
-    ctx.strokeStyle = '#4a2e0a'; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(28, 0); ctx.lineTo(38, -6); ctx.stroke();
-    ctx.fillStyle = `hsl(${(time * 200) % 360}, 100%, 70%)`;
-    ctx.beginPath(); ctx.arc(39, -7, 3.5, 0, 7); ctx.fill();
+    ctx.strokeStyle = '#4a2e0a'; ctx.lineWidth = 2; line(28, 0, 38, -6);
+    circle(39, -7, 3.5, `hsl(${(time * 200) % 360}, 100%, 70%)`);
 
     // Rotating gyroscope ring
     ctx.strokeStyle = 'rgba(120,255,255,0.8)'; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.ellipse(0, 4, 36, 6 + Math.abs(Math.sin(time * 6)) * 16, 0, 0, 7); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(0, 4, 36, 6 + Math.abs(Math.sin(time * 6)) * 16, 0, 0, TAU); ctx.stroke();
 
     ctx.restore();
   }
 
-  function drawDino(d) {
-    if (d.delay > 0) return;
-    const s = d.size, dir = d.vx > 0 ? 1 : -1; // facing direction
-    const wing = Math.sin(d.flap);
-    ctx.save(); ctx.translate(d.x, d.y); ctx.scale(dir * s, s);
+  const FLYER_DRAW = {
+    ptero(e, wing) {
+      const c = e.color;
+      ctx.fillStyle = c.wing;
+      ctx.beginPath(); ctx.moveTo(-4, -2); ctx.quadraticCurveTo(-14, -20 - wing * 26, -30, -10 - wing * 34); ctx.lineTo(8, -2); ctx.fill();
+      ctx.strokeStyle = c.body; ctx.lineWidth = 3; line(-14, 0, -32, 3);
+      poly(c.crest, -32, 3, -38, -1, -37, 7);
+      ellipse(0, 0, 17, 8, c.body);
+      ctx.beginPath(); ctx.moveTo(12, -4); ctx.quadraticCurveTo(20, -10, 24, -6); ctx.lineTo(18, 2); ctx.fill();
+      ellipse(24, -6, 6, 5);
+      poly('#e8d8a0', 27, -8, 48, -3, 27, -2);
+      const jaw = e.type === 'hunter' ? 0.6 + Math.sin(time * 10) * 0.4 : 0.2;
+      poly('#e8d8a0', 27, -2, 44, 1 + jaw * 6, 27, 1);
+      poly(c.crest, 20, -9, 8, -20, 26, -10);
+      circle(25, -7, 2, e.type === 'hunter' ? '#ff3a1a' : '#ffd040');
+      ctx.strokeStyle = '#1a0a05'; ctx.lineWidth = 1.5; line(22, -10.5, 28, -8.5);
+      ctx.fillStyle = c.wing; ctx.globalAlpha *= 0.95;
+      ctx.beginPath(); ctx.moveTo(-6, 0);
+      ctx.quadraticCurveTo(-2, -24 - wing * 30, 12, -34 - wing * 40);
+      ctx.quadraticCurveTo(16, -12 - wing * 16, 12, 2); ctx.fill();
+      ctx.globalAlpha /= 0.95;
+      ctx.strokeStyle = c.body; ctx.lineWidth = 2; line(10, -2, 12, -34 - wing * 40);
+      ctx.strokeStyle = '#3a2a1a'; line(-6, 6, -10, 12); line(0, 7, -3, 13);
+    },
+    eagle(e, wing) {
+      const c = e.color, tip = -36 - wing * 38;
+      ctx.fillStyle = c.wing;
+      ctx.beginPath(); ctx.moveTo(-4, -2); ctx.quadraticCurveTo(-10, -22 - wing * 24, -24, -12 - wing * 34); ctx.lineTo(8, -2); ctx.fill();
+      poly(c.body, -14, -2, -32, -8, -34, 2, -30, 8, -14, 3);
+      ellipse(0, 0, 18, 9, c.body);
+      ellipse(19, -5, 8, 7, c.head);
+      ctx.fillStyle = '#f0b020'; ctx.beginPath(); ctx.moveTo(25, -8); ctx.quadraticCurveTo(36, -7, 33, 0); ctx.lineTo(30, -3); ctx.lineTo(25, -2); ctx.fill();
+      circle(21, -7, 1.8, e.type === 'hunter' ? '#ff3a1a' : '#1a0a05');
+      ctx.strokeStyle = '#1a0a05'; ctx.lineWidth = 1.5; line(18, -10, 24, -9);
+      ctx.strokeStyle = '#f0b020'; ctx.lineWidth = 2; line(-2, 7, -6, 14); line(4, 7, 2, 14);
+      ctx.fillStyle = c.wing;
+      ctx.beginPath(); ctx.moveTo(-8, 0); ctx.quadraticCurveTo(-6, tip * 0.6, 0, tip);
+      ctx.lineTo(4, tip + 5); ctx.lineTo(7, tip + 2); ctx.lineTo(9, tip + 8); ctx.lineTo(12, tip + 7);
+      ctx.quadraticCurveTo(16, -6, 10, 2); ctx.fill();
+    },
+    smallbird(e, wing) {
+      const c = e.color;
+      ellipse(0, 0, 7, 3.5, c); circle(7, -1, 3);
+      poly('#e0a020', 10, -1.5, 14, -0.5, 10, 0.5);
+      poly(c, -2, -1, -9, -6 - wing * 10, 4, -1);
+    },
+    biplane(e) {
+      const c = e.color;
+      ctx.fillStyle = c.wing; ctx.fillRect(-10, 5, 24, 4);
+      poly(c.body, 22, -6, 22, 6, -20, 3, -26, -1, -20, -5);
+      poly(c.body, -18, -4, -28, -16, -26, -1);
+      ctx.strokeStyle = '#3a2a1a'; ctx.lineWidth = 1.5; line(-6, -12, -6, 6); line(10, -12, 10, 6);
+      ctx.fillStyle = c.wing; ctx.fillRect(-12, -15, 28, 4);
+      ctx.fillStyle = '#5a5a5a'; ctx.fillRect(21, -7, 5, 14);
+      ellipse(28, 0, 2, 1 + 14 * Math.abs(Math.sin(time * 40)), 'rgba(220,220,220,0.6)');
+      circle(4, -8, 4, '#3a2a1a'); ctx.fillStyle = '#9ff'; ctx.fillRect(5, -9, 4, 2);
+      ctx.strokeStyle = '#f4f0e0'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(1, -7); ctx.quadraticCurveTo(-6, -10 + Math.sin(time * 20) * 2, -12, -8); ctx.stroke();
+      circle(-8, 0, 3.5, '#f4f0e0'); circle(-8, 0, 1.8, c.mark);
+    },
+    heli(e) {
+      const c = e.color;
+      ctx.strokeStyle = c.body; ctx.lineWidth = 5; line(-10, -2, -34, -4);
+      poly(c.body, -34, -4, -40, -14, -36, -2);
+      const tr = time * 50;
+      ctx.strokeStyle = 'rgba(30,30,30,0.6)'; ctx.lineWidth = 2;
+      line(-36 + Math.cos(tr) * 7, -6 + Math.sin(tr) * 7, -36 - Math.cos(tr) * 7, -6 - Math.sin(tr) * 7);
+      ellipse(4, 0, 20, 11, c.body);
+      ellipse(13, -2, 9, 7, 'rgba(160,220,255,0.85)');
+      ctx.strokeStyle = '#2a2a2a'; ctx.lineWidth = 2;
+      line(-10, 16, 18, 16); line(-4, 10, -4, 16); line(10, 10, 10, 16); line(18, 16, 22, 13);
+      line(2, -11, 2, -15);
+      ellipse(2, -16, 34, 2, 'rgba(40,40,40,0.15)');
+      const len = 34 * Math.abs(Math.cos(time * 30));
+      ctx.strokeStyle = 'rgba(20,20,20,0.7)'; ctx.lineWidth = 2.5; line(2 - len, -16, 2 + len, -16);
+    },
+    jet(e) {
+      const c = e.color, fl = 10 + Math.random() * 8;
+      poly('rgba(255,170,60,0.9)', -24, -3, -24 - fl, 0, -24, 3);
+      poly('rgba(255,255,220,0.9)', -24, -1.5, -24 - fl * 0.5, 0, -24, 1.5);
+      poly(c.body, 34, 0, 20, -5, -20, -5, -26, -3, -26, 3, -20, 5, 20, 5);
+      poly(c.wing, 8, 2, -16, 14, -22, 14, -12, 2);
+      poly(c.wing, -12, -5, -24, -18, -28, -18, -24, -5);
+      ellipse(14, -5, 8, 3.5, 'rgba(120,200,255,0.9)');
+    },
+    minidrone() { drawDroneBody('#30f0ff', false); },
+  };
 
-    // Far wing
-    ctx.fillStyle = d.color.wing;
-    ctx.beginPath(); ctx.moveTo(-4, -2); ctx.quadraticCurveTo(-14, -20 - wing * 26, -30, -10 - wing * 34); ctx.lineTo(8, -2); ctx.fill();
+  function drawFlyer(e) {
+    const face = e.vx >= 0 ? 1 : -1;
+    ctx.save(); ctx.translate(e.x, e.y); ctx.scale(face * e.size, e.size);
+    FLYER_DRAW[e.style](e, Math.sin(e.flap));
+    ctx.restore();
+  }
 
-    // Tail
-    ctx.strokeStyle = d.color.body; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.moveTo(-14, 0); ctx.lineTo(-32, 3); ctx.stroke();
-    ctx.fillStyle = d.color.crest; ctx.beginPath(); ctx.moveTo(-32, 3); ctx.lineTo(-38, -1); ctx.lineTo(-37, 7); ctx.fill();
+  function drawDroneBody(eye, glow) {
+    ctx.strokeStyle = '#8a90b0'; ctx.lineWidth = 3; line(-16, -4, 16, -4); line(-16, -4, -16, -9); line(16, -4, 16, -9);
+    ellipse(-16, -10, 3 + 11 * Math.abs(Math.sin(time * 45)), 1.8, 'rgba(210,230,255,0.5)');
+    ellipse(16, -10, 3 + 11 * Math.abs(Math.cos(time * 45)), 1.8);
+    ellipse(0, -1, 12, 7, '#565a7a');
+    ctx.strokeStyle = '#b8c0e8'; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.strokeStyle = '#8a90b0'; ctx.lineWidth = 2; line(-7, 5, -10, 11); line(7, 5, 10, 11);
+    circle(5, 6, 4.5, '#111');
+    if (glow) circle(5, 6, 9, 'rgba(255,40,60,0.35)');
+    circle(5, 6, 2.2, eye);
+  }
+  function drawDrone(e) {
+    if (e.state === 'charge' && Math.floor(e.t * 16) % 2) {   // telegraph the dash with a targeting line
+      ctx.strokeStyle = 'rgba(255,40,60,0.75)'; ctx.lineWidth = 2; ctx.setLineDash([10, 8]);
+      line(e.x - 24, e.y, 0, e.y); ctx.setLineDash([]);
+    }
+    ctx.save(); ctx.translate(e.x, e.y + Math.sin(time * 4 + e.targetX) * 3); ctx.scale(-1.35, 1.35);
+    drawDroneBody(e.state === 'charge' || e.state === 'dash' ? '#ff2040' : '#30f0ff', e.state === 'charge');
+    ctx.restore();
+  }
 
-    // Body
-    ctx.fillStyle = d.color.body;
-    ctx.beginPath(); ctx.ellipse(0, 0, 17, 8, 0, 0, 7); ctx.fill();
+  function drawArcher(e) {
+    ctx.save(); ctx.translate(e.x, e.y);
+    ctx.strokeStyle = '#3a2a1a'; ctx.lineWidth = 3; line(0, -12, -4, 0); line(0, -12, 4, 0);
+    poly(e.color, -6, -26, 6, -26, 7, -10, -7, -10);
+    ctx.save(); ctx.translate(5, -22); ctx.rotate(0.3);
+    ctx.fillStyle = '#6a4020'; ctx.fillRect(-2, -8, 4, 14); poly('#c03030', -2, -8, 0, -13, 2, -8); ctx.restore();
+    circle(0, -31, 5, '#d8a878');
+    ctx.fillStyle = '#8a8a8a'; ctx.beginPath(); ctx.arc(0, -33, 5.5, Math.PI, 0); ctx.fill();
+    ctx.save(); ctx.translate(0, -22); ctx.rotate(e.aim);
+    ctx.strokeStyle = '#d8a878'; ctx.lineWidth = 2.5; line(0, 0, 14, 0);
+    ctx.strokeStyle = '#6a3a1a'; ctx.beginPath(); ctx.arc(10, 0, 14, -1.2, 1.2); ctx.stroke();
+    const pull = e.anim > 0 ? 15 : (e.cd < 0.6 ? 2 : 10);
+    ctx.strokeStyle = '#e8e0d0'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(15, -13); ctx.lineTo(pull, 0); ctx.lineTo(15, 13); ctx.stroke();
+    if (e.anim <= 0 && e.shots > 0) { ctx.strokeStyle = '#5a3a1a'; ctx.lineWidth = 1.5; line(pull, 0, 28, 0); }
+    ctx.restore(); ctx.restore();
+  }
 
-    // Neck + head with long beak and crest
-    ctx.beginPath(); ctx.moveTo(12, -4); ctx.quadraticCurveTo(20, -10, 24, -6); ctx.lineTo(18, 2); ctx.fill();
-    ctx.beginPath(); ctx.ellipse(24, -6, 6, 5, 0, 0, 7); ctx.fill();
-    ctx.fillStyle = '#e8d8a0';
-    ctx.beginPath(); ctx.moveTo(27, -8); ctx.lineTo(48, -3); ctx.lineTo(27, -2); ctx.fill();               // upper beak
-    const jaw = d.type === 'hunter' ? 0.6 + Math.sin(time * 10) * 0.4 : 0.2;
-    ctx.beginPath(); ctx.moveTo(27, -2); ctx.lineTo(44, 1 + jaw * 6); ctx.lineTo(27, 1); ctx.fill();        // lower jaw
-    ctx.fillStyle = d.color.crest;
-    ctx.beginPath(); ctx.moveTo(20, -9); ctx.lineTo(8, -20); ctx.lineTo(26, -10); ctx.fill();
-    // Eye (angry)
-    ctx.fillStyle = d.type === 'hunter' ? '#ff3a1a' : '#ffd040';
-    ctx.beginPath(); ctx.arc(25, -7, 2, 0, 7); ctx.fill();
-    ctx.strokeStyle = '#1a0a05'; ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.moveTo(22, -10.5); ctx.lineTo(28, -8.5); ctx.stroke();
+  function drawShip(e) {
+    ctx.save(); ctx.translate(e.x, e.y - 5 + Math.sin(time * 2 + e.x * 0.01) * 2); ctx.rotate(Math.sin(time * 1.8 + e.x * 0.01) * 0.04);
+    poly('#5a3a1e', -62, -16, -48, 8, 44, 8, 52, -24, 34, -24, 30, -14, -40, -14);
+    ctx.fillStyle = '#c8a040'; ctx.fillRect(-44, -10, 80, 3);
+    ctx.fillStyle = '#1a1008'; for (let i = 0; i < 5; i++) ctx.fillRect(-34 + i * 16, -5, 6, 5);
+    ctx.strokeStyle = '#3a2410'; ctx.lineWidth = 3; line(-18, -14, -18, -92); line(20, -14, 20, -82); line(-50, -12, -78, -26);
+    ctx.fillStyle = '#f2ead6';
+    for (const [mx, top, bot] of [[-18, -86, -44], [20, -76, -38]]) {
+      ctx.beginPath(); ctx.moveTo(mx - 16, top); ctx.lineTo(mx + 16, top);
+      ctx.quadraticCurveTo(mx + 8, (top + bot) / 2, mx + 16, bot); ctx.lineTo(mx - 16, bot);
+      ctx.quadraticCurveTo(mx - 24, (top + bot) / 2, mx - 16, top); ctx.fill();
+    }
+    ctx.fillStyle = '#b02020'; ctx.beginPath(); ctx.moveTo(-18, -92);
+    ctx.quadraticCurveTo(-28, -96 + Math.sin(time * 8) * 2, -36, -92); ctx.lineTo(-18, -87); ctx.fill();
+    if (e.anim > 0) circle(-46, -4, 10 * e.anim / 0.2, 'rgba(255,190,80,0.9)');
+    ctx.restore();
+  }
 
-    // Near wing (membrane)
-    ctx.fillStyle = d.color.wing;
-    ctx.globalAlpha = 0.95;
-    ctx.beginPath(); ctx.moveTo(-6, 0);
-    ctx.quadraticCurveTo(-2, -24 - wing * 30, 2 + 10, -34 - wing * 40);
-    ctx.quadraticCurveTo(16, -12 - wing * 16, 12, 2); ctx.fill();
-    ctx.strokeStyle = d.color.body; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(10, -2); ctx.lineTo(12, -34 - wing * 40); ctx.stroke();
-    ctx.globalAlpha = 1;
+  function drawGun(e) {
+    ctx.save(); ctx.translate(e.x, e.y);
+    for (const [x, y] of [[-18, -4], [-6, -5], [18, -4], [-12, -11], [12, -11]]) ellipse(x, y, 8, 5, '#8a7a5a');
+    ctx.save(); ctx.translate(0, -16); ctx.rotate(e.angle);
+    ctx.fillStyle = '#7a7c5a'; ctx.fillRect(0, -3.5, 38, 7); ctx.fillRect(34, -4.5, 6, 9);
+    if (e.anim > 0) circle(44, 0, 12 * e.anim / 0.3, 'rgba(255,200,90,0.9)');
+    ctx.restore();
+    ctx.fillStyle = '#8a7c5a'; ctx.fillRect(-10, -22, 20, 10);
+    ctx.strokeStyle = '#c8b890'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(0, -9, 9, 0, TAU); ctx.stroke();
+    ctx.lineWidth = 1.5; line(-9, -9, 9, -9); line(0, -18, 0, 0);
+    ctx.restore();
+  }
 
-    // Feet
-    ctx.strokeStyle = '#3a2a1a'; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(-6, 6); ctx.lineTo(-10, 12); ctx.moveTo(0, 7); ctx.lineTo(-3, 13); ctx.stroke();
+  function drawBalloon(e) {
+    const c = e.colors;
+    ctx.save(); ctx.translate(e.x, e.y); ctx.scale(e.size, e.size);
+    ctx.save(); ctx.beginPath(); ctx.ellipse(0, -20, 30, 36, 0, 0, TAU); ctx.clip();
+    for (let i = -3; i <= 3; i++) { ctx.fillStyle = (i + 4) % 2 ? c[0] : c[1]; ctx.fillRect(i * 10 - 5, -60, 10, 80); }
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(0,0,0,0.3)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.ellipse(0, -20, 30, 36, 0, 0, TAU); ctx.stroke();
+    poly(c[0], -14, 12, 14, 12, 8, 20, -8, 20);
+    ctx.strokeStyle = '#3a2a1a'; ctx.lineWidth = 1; line(-8, 20, -7, 26); line(8, 20, 7, 26);
+    ctx.fillStyle = '#8a5a2a'; ctx.fillRect(-8, 26, 16, 11);
+    ctx.strokeStyle = '#5a3a1a'; line(-8, 31, 8, 31);
+    if (Math.sin(time * 3 + e.phase) > 0.3) poly('rgba(255,160,40,0.9)', -3, 22, 0, 12, 3, 22);
+    ctx.restore();
+  }
 
+  function drawArrow(e) {
+    ctx.save(); ctx.translate(e.x, e.y); ctx.rotate(Math.atan2(e.vy, e.vx)); ctx.scale(1.35, 1.35);
+    ctx.strokeStyle = '#3a2410'; ctx.lineWidth = 2; line(-14, 0, 10, 0);
+    poly('#9a9aa8', 10, -3.5, 18, 0, 10, 3.5);
+    poly('#c03030', -14, 0, -19, -4, -10, 0); poly('#c03030', -14, 0, -19, 4, -10, 0);
+    ctx.restore();
+  }
+  function drawBall(e) { circle(e.x, e.y, 8, '#1c1c1c'); circle(e.x - 2.5, e.y - 2.5, 2.5, '#6a6a6a'); }
+  function drawShell(e) {
+    // target marker so the player can see where the flak will burst
+    const r = 44 + e.t * 50;
+    ctx.strokeStyle = `rgba(255,60,40,${0.4 + 0.4 * Math.abs(Math.sin(time * 12))})`; ctx.lineWidth = 2; ctx.setLineDash([6, 6]);
+    ctx.beginPath(); ctx.arc(e.tx, e.ty, r, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
+    line(e.tx - 8, e.ty, e.tx + 8, e.ty); line(e.tx, e.ty - 8, e.tx, e.ty + 8);
+    ctx.strokeStyle = 'rgba(255,220,120,0.8)'; line(e.x - e.vx * 0.05, e.y - e.vy * 0.05, e.x, e.y);
+    circle(e.x, e.y, 3, '#fff0b0');
+  }
+  function drawBurst(e) {
+    for (let k = 0; k < 4; k++) {
+      const a = k * 1.7;
+      circle(e.x + Math.cos(a) * e.r * 0.4, e.y + Math.sin(a) * e.r * 0.4, e.r * 0.55 + e.age * 25, `rgba(50,44,44,${0.55 * (1 - e.age / 1.2)})`);
+    }
+    if (e.age < 0.4) {
+      const g = ctx.createRadialGradient(e.x, e.y, 2, e.x, e.y, e.r);
+      g.addColorStop(0, 'rgba(255,250,200,1)'); g.addColorStop(0.4, 'rgba(255,160,60,0.9)'); g.addColorStop(1, 'rgba(200,60,20,0)');
+      ctx.fillStyle = g; circle(e.x, e.y, e.r);
+    }
+  }
+  function drawMissile(e) {
+    ctx.save(); ctx.translate(e.x, e.y); ctx.rotate(Math.atan2(e.vy, e.vx));
+    poly('rgba(255,170,60,0.95)', -12, -2, -20 - Math.random() * 6, 0, -12, 2);
+    ctx.fillStyle = '#e8e8e8'; ctx.fillRect(-12, -2.5, 22, 5);
+    poly('#c03030', 10, -2.5, 16, 0, 10, 2.5);
+    poly('#8a8a8a', -12, -2.5, -16, -7, -8, -2.5); poly('#8a8a8a', -12, 2.5, -16, 7, -8, 2.5);
     ctx.restore();
   }
 
@@ -595,7 +1331,7 @@
     ctx.save(); ctx.translate(c.x, c.y + Math.sin(c.t * 3) * 5); ctx.rotate(Math.sin(c.t * 2) * 0.2);
     const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, 24);
     glow.addColorStop(0, 'rgba(140,255,255,0.7)'); glow.addColorStop(1, 'rgba(140,255,255,0)');
-    ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(0, 0, 24, 0, 7); ctx.fill();
+    ctx.fillStyle = glow; circle(0, 0, 24);
     ctx.fillStyle = '#7ff'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.moveTo(0, -14); ctx.lineTo(9, 0); ctx.lineTo(0, 14); ctx.lineTo(-9, 0); ctx.closePath(); ctx.fill(); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(0, -14); ctx.lineTo(0, 14); ctx.moveTo(-9, 0); ctx.lineTo(9, 0); ctx.stroke();
@@ -603,13 +1339,15 @@
   }
 
   function drawParticles() {
-    ctx.globalCompositeOperation = 'lighter';
-    for (const p of sparks) {
-      ctx.fillStyle = `hsla(${p.hue},100%,65%,${p.life / p.max})`;
-      ctx.beginPath(); ctx.arc(p.x, p.y, 2.5 * (p.life / p.max) + 0.5, 0, 7); ctx.fill();
+    for (const p of particles) if (p.smoke) {
+      const k = p.life / p.max;
+      circle(p.x, p.y, p.r + (1 - k) * p.grow, `rgba(${p.color},${0.5 * k})`);
     }
+    ctx.globalCompositeOperation = 'lighter';
+    for (const p of sparks) circle(p.x, p.y, 2.5 * (p.life / p.max) + 0.5, `hsla(${p.hue},100%,65%,${p.life / p.max})`);
     ctx.globalCompositeOperation = 'source-over';
     for (const p of particles) {
+      if (p.smoke) continue;
       ctx.globalAlpha = Math.max(0, p.life / p.max);
       if (p.text) { ctx.fillStyle = '#bff'; ctx.font = 'bold 20px Trebuchet MS'; ctx.textAlign = 'center'; ctx.fillText(p.text, p.x, p.y); }
       else { ctx.fillStyle = p.color; ctx.fillRect(p.x - 3, p.y - 3, 6, 6); }
@@ -620,73 +1358,103 @@
   function drawWarnings() {
     for (const w of warnings) {
       if (Math.floor(w.t * 8) % 2) continue;
-      const y = w.dino.y;
-      ctx.fillStyle = 'rgba(255,40,20,0.9)';
-      ctx.beginPath(); ctx.moveTo(10, y); ctx.lineTo(34, y - 16); ctx.lineTo(34, y + 16); ctx.fill();
-      ctx.fillStyle = '#fff'; ctx.font = 'bold 18px Trebuchet MS'; ctx.textAlign = 'left'; ctx.fillText('!', 22, y + 6);
+      const y = w.e.y, left = w.side === 'left';
+      const tip = left ? 10 : W - 10, back = left ? 34 : W - 34;
+      poly('rgba(255,40,20,0.9)', tip, y, back, y - 16, back, y + 16);
+      ctx.fillStyle = '#fff'; ctx.font = 'bold 18px Trebuchet MS'; ctx.textAlign = 'center';
+      ctx.fillText('!', (tip + back) / 2 + (left ? 3 : -3), y + 6);
     }
   }
 
+  function drawWarp() {
+    if (warpT <= 0) return;
+    const k = warpT;
+    if (k > 0.7) { ctx.fillStyle = `rgba(200,255,255,${(k - 0.7) / 0.3 * 0.6})`; ctx.fillRect(0, 0, W, H); }
+    ctx.strokeStyle = `rgba(140,255,255,${k})`; ctx.lineWidth = 3;
+    for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.arc(player.x, player.y, (1 - k) * 700 + i * 50, 0, TAU); ctx.stroke(); }
+    ctx.strokeStyle = `rgba(255,255,255,${k * 0.5})`; ctx.lineWidth = 2;
+    for (let i = 0; i < 24; i++) { const x = rand(0, W), y = rand(0, H); line(x, y, x + rand(80, 200), y); }
+  }
+
+  // ---------- HUD & screens ----------
   function text(str, x, y, size, color = '#fff', align = 'center') {
     ctx.font = `bold ${size}px Trebuchet MS`; ctx.textAlign = align;
     ctx.lineWidth = Math.max(3, size / 6); ctx.strokeStyle = 'rgba(30,10,5,0.85)'; ctx.strokeText(str, x, y);
     ctx.fillStyle = color; ctx.fillText(str, x, y);
   }
 
-  // The farther you fly, the closer the leaky flux core drifts you toward home.
-  function mya() { return 150 - Math.min(distance / 60, 84); }
-  function yearLabel() { return `${mya().toFixed(1)} million BC`; }
-  function eraName() { return mya() > 145 ? 'JURASSIC' : 'CRETACEOUS'; }
+  function drawTimeline() {
+    const x0 = W / 2 - 160, x1 = W / 2 + 160, y = 26, n = ERAS.length;
+    const p = (eraIdx + (ERAS[eraIdx + 1] ? clamp(eraProgress(distance), 0, 1) : 0)) / (n - 1);
+    const px = lerp(x0, x1, p);
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(20,8,4,0.6)'; ctx.lineWidth = 7; line(x0, y, x1, y);
+    ctx.strokeStyle = '#9ff'; ctx.lineWidth = 3; line(x0, y, px, y);
+    ctx.lineCap = 'butt';
+    for (let i = 0; i < n; i++) {
+      const cx = lerp(x0, x1, i / (n - 1));
+      circle(cx, y, 7, 'rgba(20,8,4,0.8)');
+      circle(cx, y, 5, i <= eraIdx ? '#9ff' : 'rgba(255,255,255,0.35)');
+    }
+    circle(px, y, 9, 'rgba(255,211,106,0.35)'); circle(px, y, 5, '#ffd36a');
+    text(ERAS[eraIdx].name, W / 2, y + 26, 15, '#ffe9c0');
+  }
 
   function drawHUD() {
     const score = Math.floor(distance) + bonus;
     text(`Score: ${score}`, 20, 38, 26, '#fff', 'left');
     text(`Best: ${best}`, 20, 66, 18, '#ffd88a', 'left');
-    text(`Year: ${yearLabel()}`, W - 20, 38, 20, '#9ff', 'right');
+    text(fmtYear(yearAt(distance)), W - 20, 38, 22, '#9ff', 'right');
+    drawTimeline();
+    if (bannerT > 0) {
+      const e = ERAS[eraIdx];
+      ctx.globalAlpha = clamp(Math.min(bannerT / 0.6, (3.2 - bannerT) / 0.3), 0, 1);
+      text(`ERA ${eraIdx + 1} · ${e.name.toUpperCase()}`, W / 2, 150, 40, '#ffd36a');
+      text(fmtYear(e.from), W / 2, 184, 22, '#9ff');
+      text(e.tagline, W / 2, 214, 18, '#fff');
+      ctx.globalAlpha = 1;
+    }
   }
 
   function drawPanel(lines, y0) {
     ctx.fillStyle = 'rgba(20,8,4,0.6)';
-    ctx.fillRect(W / 2 - 330, y0 - 50, 660, lines.length * 34 + 60);
+    ctx.fillRect(W / 2 - 340, y0 - 50, 680, lines.length * 34 + 60);
     lines.forEach((l, i) => text(l[0], W / 2, y0 + i * 34, l[1] || 20, l[2] || '#fff'));
   }
 
   function drawTitle() {
-    text('CHRONO ESCAPE', W / 2, 110, 64, '#ffd36a');
-    text('JURASSIC PURSUIT', W / 2, 150, 26, '#9ff');
+    text('CHRONO ESCAPE', W / 2, 105, 64, '#ffd36a');
+    text('A RACE THROUGH TIME', W / 2, 145, 26, '#9ff');
     drawPanel([
-      ['Your time machine misfired and dropped you 150 million years in the past.', 18],
-      ['Now a furious flock of pterodactyls is hunting you across the sky!', 18],
-      ['Fly as far as you can while the flux core recharges.', 18],
+      ['Your time machine is leaking: every second you fly, centuries race past.', 18],
+      ['Survive the dinosaurs, giant birds, archers, cannons, artillery,', 18],
+      ['jet fighters and the drone swarms of the future!', 18],
       ['', 10],
       ['HOLD  SPACE / CLICK / TOUCH  to thrust upward. Let go to drop.', 18, '#ffd88a'],
-      ['Dodge the dinosaurs, don\'t hit the jungle floor, grab ◆ time crystals.', 18, '#ffd88a'],
-      ['Watch for red ! warnings: hunters swooping in from behind.', 18, '#ff8a6a'],
+      ['Dodge everything, don\'t hit the ground, grab ◆ time crystals.', 18, '#ffd88a'],
+      ['Red ! warnings mean something fast is about to strike.', 18, '#ff8a6a'],
     ], 240);
     if (Math.floor(time * 2) % 2 === 0) text('Press SPACE or click to launch', W / 2, 500, 24, '#fff');
   }
 
   function drawDead() {
-    const score = Math.floor(distance) + bonus;
+    const score = Math.floor(distance) + bonus, e = ERAS[eraIdx];
     ctx.fillStyle = 'rgba(40,0,0,0.35)'; ctx.fillRect(0, 0, W, H);
-    text(`CAUGHT IN THE ${eraName()}!`, W / 2, 170, 48, '#ff7a4a');
-    text(`Score: ${score}`, W / 2, 235, 34);
-    text(`Distance ${Math.floor(distance)}  +  Crystals ${bonus}`, W / 2, 270, 18, '#ffd88a');
-    text(score >= best && score > 0 ? '★ NEW BEST! ★' : `Best: ${best}`, W / 2, 310, 24, '#9ff');
-    if (deadTimer > 0.6 && Math.floor(time * 2) % 2 === 0) text('Press SPACE or click to try again', W / 2, 380, 24);
+    text(e.death, W / 2, 160, 44, '#ff7a4a');
+    text(`Reached ${fmtYear(yearAt(distance))}  ·  Era ${eraIdx + 1} of ${ERAS.length}: ${e.name}`, W / 2, 200, 20, '#9ff');
+    text(`Score: ${score}`, W / 2, 252, 34);
+    text(`Distance ${Math.floor(distance)}  +  Crystals ${bonus}`, W / 2, 286, 18, '#ffd88a');
+    text(score >= best && score > 0 ? '★ NEW BEST! ★' : `Best: ${best}`, W / 2, 324, 24, '#9ff');
+    if (deadTimer > 0.6 && Math.floor(time * 2) % 2 === 0) text('Press SPACE or click to try again', W / 2, 390, 24);
   }
 
   function drawMuteButton() {
     const { x, y, r } = MUTE_BTN;
-    ctx.fillStyle = 'rgba(20,8,4,0.55)';
-    ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+    circle(x, y, r, 'rgba(20,8,4,0.55)');
     ctx.fillStyle = '#ffe9c0'; ctx.strokeStyle = '#ffe9c0'; ctx.lineWidth = 2;
-    // speaker body
-    ctx.beginPath(); ctx.moveTo(x - 9, y - 4); ctx.lineTo(x - 4, y - 4); ctx.lineTo(x + 2, y - 9);
-    ctx.lineTo(x + 2, y + 9); ctx.lineTo(x - 4, y + 4); ctx.lineTo(x - 9, y + 4); ctx.closePath(); ctx.fill();
+    poly('#ffe9c0', x - 9, y - 4, x - 4, y - 4, x + 2, y - 9, x + 2, y + 9, x - 4, y + 4, x - 9, y + 4);
     if (Sound.muted) {
-      ctx.strokeStyle = '#ff6a4a';
-      ctx.beginPath(); ctx.moveTo(x + 5, y - 5); ctx.lineTo(x + 12, y + 5); ctx.moveTo(x + 12, y - 5); ctx.lineTo(x + 5, y + 5); ctx.stroke();
+      ctx.strokeStyle = '#ff6a4a'; line(x + 5, y - 5, x + 12, y + 5); line(x + 12, y - 5, x + 5, y + 5);
     } else {
       ctx.beginPath(); ctx.arc(x + 3, y, 5, -0.9, 0.9); ctx.stroke();
       ctx.beginPath(); ctx.arc(x + 3, y, 10, -0.9, 0.9); ctx.stroke();
@@ -699,11 +1467,14 @@
     if (shake > 0) ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
     drawBackground();
     for (const c of crystals) drawCrystal(c);
+    const visible = enemies.filter(e => !(e.delay > 0));
+    for (const e of visible) if (KINDS[e.kind].behindGround) KINDS[e.kind].draw(e);
     drawGround();
-    for (const d of dinos) drawDino(d);
+    for (const e of visible) if (!KINDS[e.kind].behindGround) KINDS[e.kind].draw(e);
     if (state !== 'dead') drawTimeMachine();
     drawParticles();
     drawWarnings();
+    drawWarp();
     ctx.restore();
 
     if (state === 'playing') drawHUD();
